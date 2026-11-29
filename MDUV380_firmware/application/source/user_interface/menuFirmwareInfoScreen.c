@@ -58,6 +58,7 @@ static const char *creditTexts[] =
 #if defined(HAS_TELEMETRY)
 		"TA2TWC",   // home, caller and TX screens, meters, animations
 #endif
+		"Yung-megafone",
 };
 static const int maxCredits = (sizeof(creditTexts) / sizeof(creditTexts[0]));
 static const int maxCreditsPages = (maxCredits / maxDisplayedCreditsLines) + ((maxCredits % maxDisplayedCreditsLines) == 0 ? 0 : 1);

@@ -27,6 +27,7 @@
  */
 #include "user_interface/uiGlobals.h"
 #include "functions/trx.h"
+#include "functions/dcdmExperiment.h"
 #include "user_interface/menuSystem.h"
 #include "user_interface/uiUtilities.h"
 #include "user_interface/uiDualScreen.h"
@@ -119,6 +120,7 @@ static CodeplugChannel_t scanNextChannelData = { .rxFreq = 0 };
 static bool scanNextChannelReady = false;
 static int scanNextChannelIndex = 0;
 static bool scobAlreadyTriggered = false;
+static dcdm_exp_mode_t dcdmQuickMenuMode = DCDM_EXP_OFF;
 static bool quickmenuChannelFromVFOHandled = false; // Quickmenu new channel confirmation window
 static const uint32_t ROAMING_DISTANCE_KM_ARRAY[] = { 5, 10, 20 };
 static const uint32_t ROAMING_POSITION_SAMPLING_PERIOD = 5000U;
@@ -2220,6 +2222,7 @@ menuStatus_t uiChannelModeQuickMenu(uiEvent_t *ev, bool isFirstRun)
 		uiDataGlobal.QuickMenu.tmpTalkaround = uiDataGlobal.talkaround;
 		uiDataGlobal.QuickMenu.tmpRoaming = nonVolatileSettings.roaming;
 		uiDataGlobal.QuickMenu.tmpAudioMute = audioAmpIsMuted();
+        dcdmQuickMenuMode = dcdmExperimentGetMode();
 
 		menuDataGlobal.numItems = NUM_CH_SCREEN_QUICK_MENU_ITEMS;
 
@@ -2386,6 +2389,11 @@ static void updateQuickMenuScreen(bool isFirstRun)
 
 					}
 					break;
+                case CH_SCREEN_QUICK_MENU_DCDM_EXPERIMENT:
+                    leftSide = "DCDM Test";
+                    rightSideConst = (dcdmQuickMenuMode == DCDM_EXP_LEADER) ? "Leader" :
+                                     (dcdmQuickMenuMode == DCDM_EXP_MS) ? "MS" : "Off";
+                    break;
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					leftSide = currentLanguage->mute;
 					rightSideConst = (uiDataGlobal.QuickMenu.tmpAudioMute ? currentLanguage->yes : currentLanguage->no);
@@ -2459,6 +2467,7 @@ static void updateQuickMenuScreen(bool isFirstRun)
 					case CH_SCREEN_QUICK_MENU_FILTER_DMR_TS:
 					case CH_SCREEN_QUICK_MENU_TALKAROUND:
 					case CH_SCREEN_QUICK_MENU_ROAMING:
+                    case CH_SCREEN_QUICK_MENU_DCDM_EXPERIMENT:
 					case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 						menuDisplayEntry(i, mNum, buf, (strlen(leftSide) + 1), THEME_ITEM_FG_MENU_ITEM, THEME_ITEM_FG_OPTIONS_VALUE, THEME_ITEM_BG);
 						break;
@@ -2678,6 +2687,10 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						currentChannelData->rxFreq = 0U; // force reload of zone, hence execute distance sort.
 					}
 
+                    // Experimental DCDM selection is RAM-only and channel-scoped.
+                    if (dcdmQuickMenuMode != dcdmExperimentGetMode())
+                        dcdmExperimentSetMode(dcdmQuickMenuMode);
+
 					// CH_SCREEN_QUICK_MENU_MUTE
 					if (audioAmpIsMuted() != uiDataGlobal.QuickMenu.tmpAudioMute)
 					{
@@ -2772,6 +2785,10 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						}
 					}
 					break;
+                case CH_SCREEN_QUICK_MENU_DCDM_EXPERIMENT:
+                    if (dcdmQuickMenuMode < DCDM_EXP_MS)
+                        dcdmQuickMenuMode++;
+                    break;
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = true;
 					break;
@@ -2841,6 +2858,10 @@ static void handleQuickMenuEvent(uiEvent_t *ev)
 						}
 					}
 					break;
+                case CH_SCREEN_QUICK_MENU_DCDM_EXPERIMENT:
+                    if (dcdmQuickMenuMode > DCDM_EXP_OFF)
+                        dcdmQuickMenuMode--;
+                    break;
 				case CH_SCREEN_QUICK_MENU_AUDIO_MUTE:
 					uiDataGlobal.QuickMenu.tmpAudioMute = false;
 					break;

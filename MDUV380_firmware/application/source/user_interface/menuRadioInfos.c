@@ -32,6 +32,7 @@
 #include "utils.h"
 #include "interfaces/pit.h"
 #include "functions/satellite.h"
+#include "functions/dcdmExperiment.h"
 #if defined(PLATFORM_MD9600) || defined(PLATFORM_MD380) || defined(PLATFORM_MDUV380) || defined(PLATFORM_RT84_DM1701) || defined(PLATFORM_MD2017)
 #include "interfaces/batteryAndPowerManagement.h"
 #include "semphr.h"
@@ -83,6 +84,7 @@ enum
 };
 
 static int displayMode = RADIO_INFOS_BATTERY_LEVEL;
+static uint8_t dcdmDiagnosticsPage = 0;
 static bool pureBatteryLevel = false;
 static int graphStyle = GRAPH_FILL;
 static int battery_stack_iter = 0;
@@ -245,6 +247,44 @@ static void updateScreen(uiEvent_t *ev, bool forceRedraw)
 
 	switch (displayMode)
 	{
+        case RADIO_INFOS_DCDM_DIAGNOSTICS:
+        {
+            char line[32];
+            dcdm_exp_mode_t mode = dcdmExperimentGetMode();
+            renderArrowOnly = false;
+            displayClearBuf();
+            menuDisplayTitle("DCDM Diagnostics");
+            snprintf(line, sizeof(line), "Role:%s  Page:%u/2",
+                     mode == DCDM_EXP_LEADER ? "Leader" : mode == DCDM_EXP_MS ? "MS" : "Off",
+                     (unsigned int)(dcdmDiagnosticsPage + 1));
+            displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 2, line, FONT_SIZE_1);
+            if (dcdmDiagnosticsPage == 0)
+            {
+                snprintf(line, sizeof(line), "CSBK TX:%lu RX:%lu",
+                         (unsigned long)dcdmExperimentTxCsbkCount,
+                         (unsigned long)dcdmExperimentRxCsbkCount);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 14, line, FONT_SIZE_1);
+                snprintf(line, sizeof(line), "Slot IRQ:%lu", (unsigned long)dcdmExperimentSlotIrqCount);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 26, line, FONT_SIZE_1);
+                snprintf(line, sizeof(line), "L:%lu M:%lu",
+                         (unsigned long)dcdmExperimentLeaderSlotIrqCount,
+                         (unsigned long)dcdmExperimentMsSlotIrqCount);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 38, line, FONT_SIZE_1);
+            }
+            else
+            {
+                snprintf(line, sizeof(line), "CACH:%u Sync:%u",
+                         (unsigned int)dcdmExperimentLastCachTimecode,
+                         (unsigned int)dcdmExperimentLastSyncType);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 14, line, FONT_SIZE_1);
+                snprintf(line, sizeof(line), "RX:%02X %02X %02X %02X",
+                         dcdmExperimentLastRxCsbk[0], dcdmExperimentLastRxCsbk[1],
+                         dcdmExperimentLastRxCsbk[2], dcdmExperimentLastRxCsbk[3]);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 26, line, FONT_SIZE_1);
+                displayPrintAt(DISPLAY_H_OFFSET, MENU_HEADER_HEIGHT + 38, "GREEN: Reset", FONT_SIZE_1);
+            }
+        }
+        break;
 		case RADIO_INFOS_BATTERY_LEVEL:
 		{
 			if ((prevAverageBatteryVoltage != averageBatteryVoltage) || (averageBatteryVoltage < BATTERY_CRITICAL_VOLTAGE) || pureBatteryLevel || forceRedraw)
@@ -860,6 +900,23 @@ static void handleEvent(uiEvent_t *ev)
 			return;
 		}
 	}
+
+    if ((displayMode == RADIO_INFOS_DCDM_DIAGNOSTICS) && (ev->events & KEY_EVENT) &&
+        (ev->keys.event & KEY_MOD_UP))
+    {
+        if (ev->keys.key == KEY_LEFT || ev->keys.key == KEY_RIGHT)
+        {
+            dcdmDiagnosticsPage ^= 1U;
+            updateScreen(ev, true);
+            return;
+        }
+        if (ev->keys.key == KEY_GREEN)
+        {
+            dcdmExperimentResetCounters();
+            updateScreen(ev, true);
+            return;
+        }
+    }
 
 	if (ev->events & BUTTON_EVENT)
 	{
@@ -1507,6 +1564,9 @@ static void updateVoicePrompts(bool spellIt, bool firstRun)
 				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%04u %02u %02u", (timeAndDate.tm_year + 1900),(timeAndDate.tm_mon + 1),timeAndDate.tm_mday);
 				voicePromptsAppendString(buffer);
 			break;
+            case RADIO_INFOS_DCDM_DIAGNOSTICS:
+                voicePromptsAppendString("DCDM Diagnostics");
+                break;
 			case RADIO_INFOS_UP_TIME:
 				voicePromptsAppendLanguageString(currentLanguage->uptime);
 				snprintf(buffer, SCREEN_LINE_BUFFER_SIZE, "%u", hours);

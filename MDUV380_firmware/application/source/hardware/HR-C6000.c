@@ -94,6 +94,59 @@ Task_t hrc6000Task;
 
 static bool sendingDCS = false;
 
+#include "functions/dcdmExperiment.h"
+/* v0.3: runtime gated. Mode is RAM-only, and resets on channel change. */
+static volatile dcdm_exp_mode_t dcdmExperimentMode = DCDM_EXP_OFF;
+static uint32_t dcdmExperimentChannel = 0xFFFFFFFFU;
+volatile uint32_t dcdmExperimentSlotIrqCount = 0;
+volatile uint32_t dcdmExperimentLeaderSlotIrqCount = 0;
+volatile uint32_t dcdmExperimentMsSlotIrqCount = 0;
+volatile uint8_t dcdmExperimentLastCachTimecode = 0xFF;
+volatile uint8_t dcdmExperimentLastSyncType = 0xFF;
+volatile uint32_t dcdmExperimentTxCsbkCount = 0;
+volatile uint32_t dcdmExperimentRxCsbkCount = 0;
+volatile uint8_t dcdmExperimentLastRxCsbk[12] = { 0 };
+
+dcdm_exp_mode_t dcdmExperimentGetMode(void)
+{
+    if (dcdmExperimentChannel != (uint32_t)uiDataGlobal.currentSelectedChannelNumber)
+    {
+        dcdmExperimentChannel = (uint32_t)uiDataGlobal.currentSelectedChannelNumber;
+        dcdmExperimentMode = DCDM_EXP_OFF;
+    }
+    return dcdmExperimentMode;
+}
+
+void dcdmExperimentSetMode(dcdm_exp_mode_t mode)
+{
+    dcdmExperimentChannel = (uint32_t)uiDataGlobal.currentSelectedChannelNumber;
+    dcdmExperimentMode = (mode <= DCDM_EXP_MS) ? mode : DCDM_EXP_OFF;
+}
+
+void dcdmExperimentResetCounters(void)
+{
+    /* Diagnostic counters are advisory; brief IRQ races are acceptable. */
+    dcdmExperimentSlotIrqCount = 0;
+    dcdmExperimentLeaderSlotIrqCount = 0;
+    dcdmExperimentMsSlotIrqCount = 0;
+    dcdmExperimentTxCsbkCount = 0;
+    dcdmExperimentRxCsbkCount = 0;
+    dcdmExperimentLastCachTimecode = 0xFF;
+    dcdmExperimentLastSyncType = 0xFF;
+    for (unsigned int i = 0; i < sizeof(dcdmExperimentLastRxCsbk); i++)
+        dcdmExperimentLastRxCsbk[i] = 0;
+}
+
+static void dcdmExperimentSendCsbk(void)
+{
+    /* Diagnostic CSBK, NOT ETSI Channel Timing CSBK. */
+    const uint8_t payload[9] = { 0x3F, 0xFF, 'O', 'G', 'D', '7', '7', 0, 3 };
+    SPI0WritePageRegByteArray(0x02, 0x00, payload, sizeof(payload));
+    SPI0WritePageRegByte(0x04, 0x50, 0x30);
+    dcdmExperimentTxCsbkCount++;
+}
+
+
 static const uint8_t SILENCE_AUDIO[AMBE_AUDIO_LENGTH] = {
 		0xB9U, 0xE8U, 0x81U, 0x52U, 0x61U, 0x73U, 0x00U, 0x2AU, 0x6BU, 0xB9U, 0xE8U, 0x81U, 0x52U,
 		0x61U, 0x73U, 0x00U, 0x2AU, 0x6BU, 0xB9U, 0xE8U, 0x81U, 0x52U, 0x61U, 0x73U, 0x00U, 0x2AU, 0x6BU
@@ -1001,6 +1054,21 @@ static inline void hrc6000SysReceivedDataInt(void)
 	}
 
 	rxSyncType = (reg_0x5F & 0x03); //received Sync Type
+    if (dcdmExperimentGetMode() == DCDM_EXP_MS)
+        dcdmExperimentLastSyncType = (uint8_t)rxSyncType;
+    if ((dcdmExperimentGetMode() == DCDM_EXP_MS) &&
+        (currentRadioDevice->trxDMRModeRx == DMR_MODE_DMO) &&
+        (rxSyncClass == SYNC_CLASS_DATA) && (rxDataType == 3) && hrc.rxCRCisValid)
+    {
+        uint8_t data[12] = { 0 };
+        if (SPI0ReadPageRegByteArray(0x02, 0x00, data, sizeof(data)) == kStatus_Success)
+        {
+            for (unsigned int i = 0; i < sizeof(data); i++)
+                dcdmExperimentLastRxCsbk[i] = data[i];
+            dcdmExperimentRxCsbkCount++;
+        }
+    }
+
 
 	if (codeplugChannelGetFlag(currentChannelData, CHANNEL_FLAG_FORCE_DMO) == 0)
 	{
@@ -1591,6 +1659,23 @@ void hrc6000TimeslotInterruptHandler(void)
 		return;
 	}
 
+    /* The hardware IRQ, rather than a millisecond timer, is the basis for
+     * future DCDM phase acquisition. Do not modify existing slot scheduling.
+     * These counters are for debugger/USB diagnostic integration later.
+     */
+    {
+        dcdm_exp_mode_t mode = dcdmExperimentGetMode();
+        if (mode != DCDM_EXP_OFF)
+        {
+            dcdmExperimentSlotIrqCount++;
+            dcdmExperimentLastCachTimecode = (uint8_t)((reg0x52 >> 2) & 1U);
+            if (mode == DCDM_EXP_LEADER)
+                dcdmExperimentLeaderSlotIrqCount++;
+            else
+                dcdmExperimentMsSlotIrqCount++;
+        }
+    }
+
 	// This only happen in RMO, when TS filter is OFF, and a locked TS became silent for dmrMonitorCapturedTimeout long,
 	// but the slotState is still toggling between DMR_STATE_RX_1 and DMR_STATE_RX_2 (receiving signal).
 	// In this case, we're switching to the other TS.
@@ -1837,9 +1922,19 @@ void hrc6000TimeslotInterruptHandler(void)
 			else
 #endif
 			{
-				hrc6000SendPcOrTgLCHeader(); // after dmrAesTxStart so the LC carries the encryption SO/FID
-				SPI0WritePageRegByte(0x04, 0x41, 0x80);    // Transmit during next Timeslot
-				SPI0WritePageRegByte(0x04, 0x50, 0x10);    // Set Data Type to 0001 (Voice LC Header), Data, LCSS=00
+                if ((dcdmExperimentGetMode() == DCDM_EXP_LEADER) &&
+                    (currentRadioDevice->trxDMRModeTx == DMR_MODE_DMO) &&
+                    (dmrAesTxActive() == false) &&
+                    (settingsUsbMode != USB_MODE_HOTSPOT))
+                {
+                    dcdmExperimentSendCsbk();
+                }
+                else
+                {
+                    hrc6000SendPcOrTgLCHeader();
+                    SPI0WritePageRegByte(0x04, 0x50, 0x10);
+                }
+                SPI0WritePageRegByte(0x04, 0x41, 0x80);
 			}
 			trxIsTransmitting = true;
 			slotState = DMR_STATE_TX_START_2;
