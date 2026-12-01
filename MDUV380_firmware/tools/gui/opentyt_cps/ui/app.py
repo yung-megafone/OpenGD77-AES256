@@ -81,5 +81,24 @@ def main(argv=None):
     if a.screenshot:
         ok = screenshot(win, a.screenshot, a.tab)
         print(("saved %s" if ok else "could not save %s") % a.screenshot)
-        return 0 if ok else 1
-    return app.exec()
+        code = 0 if ok else 1
+    else:
+        code = app.exec()
+    dispose_all()
+    return code
+
+
+def dispose_all():
+    """Delete every top-level window while QApplication still exists.
+
+    Left to Python, the window and the QApplication are freed in no fixed order when main() returns; a widget
+    destroyed after the application can crash the process on exit."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
