@@ -18,6 +18,27 @@ int     dmrAesSetTxKeyId(uint8_t keyId);
  * that use osDelay, so they must NOT run from the CPS critical section). */
 int      dmrAesEnsureCustomDataRegion(void); /* write the "OpenGD77" magic on a blank custom-data region */
 int      dmrAesClearKey(uint8_t keyId);      /* clear the stored key for keyId */
+/* Key check for the host loader (CPS 0x8D): out[0]=kind in flash (0 none,1 AES,2 EP), out[1..2]=check of
+ * the flash copy, out[3]=kind in RAM, out[4..5]=check of the RAM copy, out[6]=key-ID style in use. A check is the low 16 bits of the
+ * CRC-32 of the key bytes (32 for AES, 5 for EP), big-endian; 0 when the kind is 0. Never returns key bytes. */
+void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
+
+/* ---- DEV BUILD: show a stored key on the radio's own screen -------------------------------------
+ * 1 = the Crypto Keys menu gets a "View key" entry that prints the slot's key bytes in hex.
+ * That is a deliberate hole (anyone holding the radio can read the keys), meant only for bringing up a
+ * key and checking it loaded before on-air testing. Build releases with  -DDMR_KEY_VIEW=0 . */
+#ifndef DMR_KEY_VIEW
+#define DMR_KEY_VIEW 1
+#endif
+#if DMR_KEY_VIEW
+/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5). Returns 0 = empty,
+ * 1 = AES-256, 2 = EP. The caller must wipe key[] after use. */
+int dmrAesViewKey(uint8_t keyId, uint8_t key[32]);
+#endif
+/* Per-key wire key-ID style (DMR_KEYID_STYLE_*, see crypto/dmr_aes.h). Stored in the AESK block, so it
+ * survives a key change; clearing a key resets it to AUTO. Set* writes flash: thread context only. */
+uint8_t dmrAesKeyStyle(uint8_t keyId);
+int     dmrAesSetKeyStyle(uint8_t keyId, uint8_t style);   /* 1 = stored */
 uint16_t dmrAesGetKeyMask(void);             /* bit k set => keyId k (1..15) has a stored key */
 /* RX. Decryption is applied in the codec at the 49-bit decoded-AMBE layer
  * (dmrAesRxCodecFrame), NOT on the 27 raw FEC octets. The HR-C6000 ISR calls
