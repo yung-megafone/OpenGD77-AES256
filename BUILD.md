@@ -1,4 +1,8 @@
-# Building & flashing the MD-UV390 (10W, AES256) firmware
+# Developer reference: building, flashing, tools and internals
+
+**New to OpenTYT?** Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): it goes from a stock radio to
+flashed firmware, loaded keys and encrypted channels, step by step. This file is the reference behind it: the
+build system and its flags, the tools, the tests, and how the encryption and key store work.
 
 Based on the official OpenGD77 source release **R20260131** (`OpenGD77_MDUV380_DM1701_20260130`), set up to
 build the **MD-UV390 Plus 10W** target (`MDUV380_10W_PLUS_FW` = `PLATFORM_MDUV380` + `PLATFORM_VARIANT_UV380_PLUS_10W`)
@@ -8,14 +12,42 @@ This release includes the 10W Plus hardware fixes: the screen/backlight and PA c
 vs the 5W radios, and newer production batches have low-brightness LCDs - all handled by the 10W_PLUS target.
 **Do NOT flash a 5W build to a 10W radio.**
 
-## TL;DR end-to-end (one script)
+## Contents
+
+- [Quick build and flash](#quick-build-and-flash)
+- [Toolchain](#toolchain)
+- [The AMBE codec donor (required for DMR)](#the-ambe-codec-donor-required-for-dmr)
+- [Manual build](#manual-build)
+- [Build flags](#build-flags)
+- [Manual flash](#manual-flash)
+- [USB access for flashing (per platform)](#usb-access-for-flashing-per-platform)
+- [Keys](#keys)
+- [Host tools](#host-tools)
+- [Tests](#tests)
+- [AES](#aes)
+- [Dual screen build](#dual-screen-build)
+- [TA2TWC screens build](#ta2twc-screens-build)
+- [Remote provisioning (`ENABLE_REMOTE_PROVISION`)](#remote-provisioning-enable_remote_provision)
+- [Status](#status)
+- [Upstream / licence](#upstream--licence)
+
+## Quick build and flash
 ```sh
-# 1. install the official ARM GNU toolchain (14.2.Rel1) and python deps:
-pip install -r MDUV380_firmware/tools/requirements.txt
-# 2. put the radio in DFU/bootloader mode, then:
-./flash.sh /path/to/MD9600-CSV2571V5-V26.45.bin
+pip install -r MDUV380_firmware/tools/requirements.txt          # pyserial, pyusb
+./flash.sh /path/to/MD9600-CSV2571V5-V26.45.bin [PROFILE]       # radio in DFU mode: check donor, build, flash
+./flash.sh --build-only [PROFILE]                               # build only
 ```
-`flash.sh` builds the firmware, validates the codec donor, merges the AMBE codec, and DFU-flashes the radio.
+`flash.sh` validates the codec donor, builds (cleaning `build/` first when the profile's flags changed since the
+last build), merges the AMBE codec and DFU-flashes the radio, then records the flashed `.elf` for `tools/fwsym.py`.
+The desktop app in `MDUV380_firmware/tools/gui` (see its README) runs the same script from its Firmware tab.
+
+## Toolchain
+The official **Arm GNU Toolchain 14.2.Rel1** (`arm-none-eabi-gcc`), from
+[developer.arm.com](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads), on `PATH`, plus GNU make,
+bash and Python 3. CI installs the same version (`carlosperate/arm-none-eabi-gcc-action`, release `14.2.Rel1`);
+the size figures below were measured with it. `tools/codec_cleaner.Linux` (run by the Makefile) is an x86-64 Linux binary,
+so build on Linux or in WSL. The repository-root `prepare` script runs the same codec-placeholder step by hand;
+`make` already does it.
 
 ## The AMBE codec donor (required for DMR)
 DMR uses the proprietary AMBE+2 vocoder (DVSI-licensed), which OpenGD77 cannot distribute. Neither the source
@@ -42,7 +74,6 @@ GITVERSION=<git short hash>`, linker
 `STM32F405VGTX_FLASH.ld`) and auto-creates the empty codec placeholder via `tools/codec_cleaner.Linux -C`.
 
 ## Build flags
-
 Plain `make` is the release build: AES-256 voice is always compiled in and every optional flag is off. A flag is
 on only when set to `1` on the make command line (`make ENABLE_FAST_SCAN=1`) or through a named profile
 (`make PROFILE=full`). The Makefile refuses combinations that cannot work (`ENABLE_SCAN_PROFILER` without
@@ -111,16 +142,121 @@ cd MDUV380_firmware
 python3 tools/opengd77_stm32_firmware_loader.py -s <donor.bin> -f build/openuv380-10w.bin -m MD-UV380
 ```
 The loader patches the AMBE codec into the reserved region, merges language packs, then downloads via DFU.
-It prints **"Patching for DMR"** on success (vs **"Flashing FM Only firmware"** if no/invalid donor).
+It prints **"Patching for DMR"** on success, and **"Flashing FM Only firmware"** with no or an invalid donor: the
+loader stores a donor (`-s`, remembered in `~/.gd77firmwareloader.ini`) only when its SHA-256 is the MD-9600 V5
+V26.45 file's, and otherwise flashes without the codec instead of failing. The loader erases and writes the STM32's
+internal flash from `0x0800C000`; the bootloader below it and the SPI flash (codeplug, settings, keys) are not
+touched. If pyusb finds no libusb backend (typically on Windows), run the loader through `run_loader.py` (same
+arguments, from `MDUV380_firmware/`), which supplies the library from libusb-package.
 
-## Build test
+## USB access for flashing (per platform)
+The radio is flashed over USB DFU. In DFU mode it enumerates as the STM32 bootloader, VID:PID `0483:df11`
+(the loader's default device). In normal mode, running the firmware, it is the CPS serial port `1fc9:0094`
+(used to load keys, not to flash). USB access differs by host:
+
+- **Linux (native):** the bundled udev rule covers normal mode (`1fc9:0094`) but not DFU. Install it and add
+  a rule for `0483:df11` so the loader can reach the radio without root:
+  ```sh
+  sudo cp MDUV380_firmware/tools/udev/99-gd77.rules /etc/udev/rules.d/
+  echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE="0666", GROUP="plugdev"' \
+    | sudo tee /etc/udev/rules.d/99-stm32-dfu.rules
+  sudo udevadm control --reload-rules
+  ```
+- **Windows:** run the loader with Python + libusb, or use the OpenGD77 CPS. The DFU interface needs the
+  WinUSB/libusb driver (e.g. via Zadig) bound to `0483:df11` while the radio is in bootloader mode.
+- **WSL2:** USB is not passed through by default - attach the device with `usbipd-win`
+  (`usbipd bind`/`usbipd attach --wsl`) before running `flash.sh`, or just flash from Windows.
+
+Put the radio in DFU/bootloader mode (power on while holding PTT and the top side button -
+see the OpenGD77 install guide) before running `flash.sh` / the loader.
+
+## Keys
+Step-by-step use is in the getting-started guide; this is the reference. With the radio connected over USB (it enumerates as an OpenGD77 CPS serial port, VID:PID `1fc9:0094`):
 ```sh
-./test_build.sh [optional-donor.bin]   # builds every profile into build-<profile>/, asserts each is codec-merge-capable
+python3 MDUV380_firmware/tools/aes_key_tool.py --key <64-hex> --keyid 1 [--tx-key 1] [--port COM4]   # AES-256
+python3 MDUV380_firmware/tools/aes_key_tool.py --ep-key <10-hex> --keyid 2                            # Motorola EP
+python3 MDUV380_firmware/tools/aes_key_tool.py --show                                                 # what each slot holds
+python3 MDUV380_firmware/tools/aes_key_tool.py --keyid 2 --style plain|tyt|auto                          # key-ID style (TX signalling)
 ```
-It also checks that the Makefile refuses the forbidden flag combinations. CI (`.github/workflows/build.yml`)
-builds the same profiles with `REPRODUCIBLE=1` and asserts the merge-capable size.
+The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, then asks the radio for a check value
+of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
+with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
+stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
+contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, ID style, key).
 
-## Host tests (no radio, plain gcc)
+**View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
+Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
+the unlocked radio can read the key). The screen carries no warning text. For a release build, compile with
+`-DDMR_KEY_VIEW=0`: the row and the viewer are removed entirely. The key loader never reads key bytes back from the
+radio (it only compares a 16-bit check value) whatever this flag is set to.
+
+**Reading keys back over USB.** No key command returns key bytes, but the radio's ordinary CPS flash read (`'R'`,
+area 1, used for codeplug backups) reads the key table in SPI flash in every build, `DMR_KEY_VIEW` or not. The table
+(0xD9F9C, 100 bytes per slot) holds each key wrapped by AES-256 under two fixed constants that are the same on every
+radio, so anyone with the radio and a USB cable can recover its keys: treat a lost radio as a key compromise. The
+GUI's **Reveal Key** does this on purpose, after asking, for the owner's review (`tools/stock_key_table.py`); it puts
+the key in the window only, never in the console or log.
+
+**Where keys live.** The firmware keeps keys in the stock TYT MD-UV390 key table in SPI flash
+(`application/source/crypto/dmr_aes_hook.c`): 100-byte entries at `0xD9F9C + 0x64 * slot` for slots 1..15, each
+`[type:4][name UTF-16LE:32][wrapped key:32][pad:32]`, with type `0x04`/`0x07` for AES-256 and `0x21` for EP (our
+value: the stock firmware's EP type is not known yet), the key-ID style at byte 68 (`0x5A` mark, then the style) and
+the TX flag at byte 70 (`0xA5`). A key is wrapped by reversing it and AES-256-ECB-encrypting its two halves under
+two fixed constants. Because it is the stock table, keys survive a swap between this firmware and stock TYT
+firmware, and tools that read the whole SPI flash (CHIRP) carry them.
+
+**A key's slot number is its key ID on the air.** The PI header and late-entry block carry the slot number, and the
+receiver loads that slot (`ctx_load_key`), accepting the plain and the `0xF_` form. A shared key must be in the same
+slot on every radio.
+
+**Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
+accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
+tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
+
+**Which key a channel transmits with.** Each DMR channel has an **Encrypt TX** setting (Menu > Channel details):
+
+| Encrypt TX | The channel transmits with |
+|---|---|
+| Inherit (default) | the **global TX key** |
+| Key 1..15 | that key slot, whatever the global TX key is |
+| Off | nothing: always clear |
+
+The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Options > Crypto > Global TX key, or with
+"Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
+but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
+different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Encrypt TX set to its slot.
+Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
+and when it joins a call part-way through it tries the channel's own TX key first.
+
+Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
+the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
+channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
+table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
+the radio's Crypto Keys menu shows it too.
+
+## Host tools
+All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the CPS serial port (normal mode,
+`1fc9:0094`) with pyserial; the loader talks DFU (`0483:df11`) with pyusb.
+
+| Tool | Purpose |
+| --- | --- |
+| `gui/run_gui.py` | The OpenTYT CPS extension: keys, donor check, build, flash, console (see `gui/README.md`) |
+| `aes_key_tool.py` | Load AES-256 / EP keys with verification, key-ID style, global TX key, `--show`; also a Python library |
+| `aes_channel_key.py` | A channel's Encrypt TX setting (CPS `0x82` set, `0x83` get) |
+| `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
+| `verify_codec_donor.py` | Check a codec donor without flashing |
+| `opengd77_stm32_firmware_loader.py` | Upstream DFU loader: codec merge and download (run as a separate program) |
+| `../run_loader.py` | The loader with libusb from libusb-package (for hosts without a system libusb) |
+| `dmr_reboot_dfu.py` | Send the radio to DFU over USB (CPS `0x90`, `ENABLE_DMR_DATA` builds) |
+| `fwsym.py` | Firmware symbol addresses from the flashed `.elf`; `--check` compares it with the radio, `--stamp` records it |
+| `provision.py`, `prov_packet.py`, `prov_crypto.py` | Remote provisioning (see that section) |
+| `sms_diag.py`, `dmr_enc_sms.py`, `dmr_data_tx.py`, `menu_sms_test.py` | Encrypted SMS and DMR data bench tools (`ENABLE_DMR_DATA`) |
+| `rxdiag.py`, `fragcap.py` | AES RX diagnostics (`DMR_AES_DIAG_RX`) |
+| `sweep.py`, `settle.py`, `scanprof.py`, `sweepmode.py`, ... | Sweep, scan and RF bench tools (dev flags) |
+| `aes_key_store.py` | **Legacy**: writes keys to the old OpenGD77 custom-data block, which the firmware no longer uses for keys (it reads only the legacy TX selector from it). Use `aes_key_tool.py`. |
+
+## Tests
+**Firmware host tests** (no radio, plain gcc):
 ```sh
 cd MDUV380_firmware && sh tests/run_all.sh
 ```
@@ -132,6 +268,67 @@ acknowledgement, the network's short data, and the stock radio's "DMR format" te
 remote-provisioning crypto against the RFC 4493, SP 800-38B and FIPS-197 vectors and the Python reference, the
 provisioning slave and master through the real SMS reassembler, and the SMS path again with the provisioning
 hooks compiled in (twelve programs).
+
+**Key tool** (the CLI against the simulated radio in `tests/fake_radio.py`; any Python 3):
+```sh
+cd MDUV380_firmware && python3 tests/test_key_tool.py
+```
+
+**Desktop app** (core library and the windows, headless):
+```sh
+cd MDUV380_firmware/tools/gui && QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests
+```
+
+**Build test:**
+```sh
+./test_build.sh [optional-donor.bin]   # builds every profile into build-<profile>/, asserts each is codec-merge-capable
+```
+It also checks that the Makefile refuses the forbidden flag combinations. CI (`.github/workflows/build.yml`)
+builds the same profiles with `REPRODUCIBLE=1` and asserts the merge-capable size.
+
+## AES
+Every build includes DMRA (Motorola/Hytera-compatible) AES-256 encrypted voice — both **transmit and
+receive**, interoperable with a stock TYT MD-UV390 ("Universal" AES256). There is no AES-off variant: AES is
+the purpose of this fork.
+
+**Checking a build's size.** `arm-none-eabi-size` cannot see code changes in this firmware: `.text` growth is
+absorbed byte for byte by the fixed-address AMBE placeholder section (`.codec_bin_section_1`), so its text
+total stays 728864 whatever changes. Compare section sizes instead with
+`arm-none-eabi-objdump -h build/openuv380-10w.elf` (or `arm-none-eabi-size -A`). Two builds of one commit are
+only byte-identical when `SOURCE_DATE_EPOCH` is set in the environment (the build date and time are compiled
+into the firmware-info screen) and `GITVERSION=<hash>` is passed to `make` when the trees differ in commit.
+Crypto lives in `application/source/crypto/` (host-unit-tested: FIPS-197 AES,
+LFSR128d, OFB keystream, Golay(24,12) late-entry MI, EMB BPTC single block); the HR-C6000 and codec hooks are
+in `HR-C6000.c` and `dmr_codec/codec_interface.c`. Optional, off-by-default diagnostics are gated behind
+`DMR_AES_DIAG_RX` / `DMR_AES_DIAG_PATTERN` / `DMR_AES_DIAG_ENCPAT` (e.g. `make DMR_AES_DIAG_RX=1`,
+read with `tools/rxdiag.py` / `tools/fragcap.py`). Encrypted voice is for licensed commercial/PMR use only; it
+is not legal on amateur bands in most countries.
+
+## Dual screen build
+`ENABLE_DUAL_SCREEN=1` adds the Anytone-style dual screen (two rows, A and B, each a VFO or a zone channel;
+Up/Down selects the other row, RED switches the active row between VFO and channel), a row watch that peeks at
+the other row every 1.5 s when the active one is quiet, and a "DW Options" menu under Options (dual screen
+on/off, row watch, side B = VFO B or the zone channel, home side, speed, stay/switch on a signal). The row
+watch looks at an analog other row (a DMR row cannot be judged in a short look); the active row may be analog or
+DMR. It tunes to the other row for 80 ms every 1.5 s while the active row is quiet (no audio, and on a DMR row no
+call up), shows an "RX" badge on it while a signal lasts, and returns to the active row after the scan hang time,
+re-initialising the DMR receiver so a call that started meanwhile is joined by late entry; the active row does
+not change. "Home",
+"Speed" and "On signal" (stay or switch) belong to the VFO dual-watch scan (the A/B alternating scan),
+not to the row watch. Ported from erenbozaci/md-uv390-firmware (Eren TA3BZC), same R20260131 base. State
+lives in the two previously unused settings fields, so older settings read as "all off". Verified on the
+bench 2026-10-24: menu, rows, row select, VFO/channel switch, persistence across a reflash, row watch with
+a carrier on the other row (badge within 2 s, gone 7 s after the carrier).
+
+## TA2TWC screens build
+`ENABLE_TA2TWC_SCREENS=1` adds the redesigned screens of josephddt/OpenGD77-TA2TWC (same R20260131 base): a
+Channel home screen with large frequency, channel, zone and TX frequency, the S-meter with dBm, signal quality,
+noise, battery voltage, temperature and a scrolling signal history; a caller screen with the callsign large;
+a TX screen with the time-out bar; telemetry lines on the VFO screen; an analog needle S-meter on the RSSI
+screen; boot and shutdown animations with the radio's callsign and DMR ID; a dark default theme and compact
+9-line menus. "Main screen: Classic" in the Display options brings the stock Channel screen back. With
+`ENABLE_DUAL_SCREEN=1` as well, the dual screen takes the home screen over while its option is on. The fork's
+own spectrum module is not taken (this tree's sweep has its waterfall), nor its settings defaults.
 
 ## Remote provisioning (`ENABLE_REMOTE_PROVISION`)
 A **master** radio running this firmware pushes codeplug writes to **slave** radios running it, over the DMR
@@ -205,78 +402,7 @@ CRC-9 verdict on the confirmed blocks is the one thing the host tests cannot set
 DSD-FME's own source, which carries a "need a sample to confirm" note); our receiver ignores the CRC-9, so a
 mismatch would only be cosmetic, and `dmrProvCrc9()` / `prov_packet.crc9()` are the single place to change.
 
-## Dual screen build
-`ENABLE_DUAL_SCREEN=1` adds the Anytone-style dual screen (two rows, A and B, each a VFO or a zone channel;
-Up/Down selects the other row, RED switches the active row between VFO and channel), a row watch that peeks at
-the other row every 1.5 s when the active one is quiet, and a "DW Options" menu under Options (dual screen
-on/off, row watch, side B = VFO B or the zone channel, home side, speed, stay/switch on a signal). The row
-watch looks at an analog other row (a DMR row cannot be judged in a short look); the active row may be analog or
-DMR. It tunes to the other row for 80 ms every 1.5 s while the active row is quiet (no audio, and on a DMR row no
-call up), shows an "RX" badge on it while a signal lasts, and returns to the active row after the scan hang time,
-re-initialising the DMR receiver so a call that started meanwhile is joined by late entry; the active row does
-not change. "Home",
-"Speed" and "On signal" (stay or switch) belong to the VFO dual-watch scan (the A/B alternating scan),
-not to the row watch. Ported from erenbozaci/md-uv390-firmware (Eren TA3BZC), same R20260131 base. State
-lives in the two previously unused settings fields, so older settings read as "all off". Verified on the
-bench 2026-10-24: menu, rows, row select, VFO/channel switch, persistence across a reflash, row watch with
-a carrier on the other row (badge within 2 s, gone 7 s after the carrier).
-
-## TA2TWC screens build
-`ENABLE_TA2TWC_SCREENS=1` adds the redesigned screens of josephddt/OpenGD77-TA2TWC (same R20260131 base): a
-Channel home screen with large frequency, channel, zone and TX frequency, the S-meter with dBm, signal quality,
-noise, battery voltage, temperature and a scrolling signal history; a caller screen with the callsign large;
-a TX screen with the time-out bar; telemetry lines on the VFO screen; an analog needle S-meter on the RSSI
-screen; boot and shutdown animations with the radio's callsign and DMR ID; a dark default theme and compact
-9-line menus. "Main screen: Classic" in the Display options brings the stock Channel screen back. With
-`ENABLE_DUAL_SCREEN=1` as well, the dual screen takes the home screen over while its option is on. The fork's
-own spectrum module is not taken (this tree's sweep has its waterfall), nor its settings defaults.
-
-## AES
-Every build includes DMRA (Motorola/Hytera-compatible) AES-256 encrypted voice — both **transmit and
-receive**, interoperable with a stock TYT MD-UV390 ("Universal" AES256). There is no AES-off variant: AES is
-the purpose of this fork.
-
-**Checking a build's size.** `arm-none-eabi-size` cannot see code changes in this firmware: `.text` growth is
-absorbed byte for byte by the fixed-address AMBE placeholder section (`.codec_bin_section_1`), so its text
-total stays 728864 whatever changes. Compare section sizes instead with
-`arm-none-eabi-objdump -h build/openuv380-10w.elf` (or `arm-none-eabi-size -A`). Two builds of one commit are
-only byte-identical when `SOURCE_DATE_EPOCH` is set in the environment (the build date and time are compiled
-into the firmware-info screen) and `GITVERSION=<hash>` is passed to `make` when the trees differ in commit.
-Crypto lives in `application/source/crypto/` (host-unit-tested: FIPS-197 AES,
-LFSR128d, OFB keystream, Golay(24,12) late-entry MI, EMB BPTC single block); the HR-C6000 and codec hooks are
-in `HR-C6000.c` and `dmr_codec/codec_interface.c`. Optional, off-by-default diagnostics are gated behind
-`DMR_AES_DIAG_RX` / `DMR_AES_DIAG_PATTERN` / `DMR_AES_DIAG_ENCPAT` (e.g. `make DMR_AES_DIAG_RX=1`,
-read with `tools/rxdiag.py` / `tools/fragcap.py`). Encrypted voice is for licensed commercial/PMR use only; it
-is not legal on amateur bands in most countries.
-
-## Upstream / licence
-OpenGD77 by Roger Clark VK3KYY and contributors - see `MDUV380_firmware/tools/license.txt` and upstream headers
-(BSD-3-clause style, non-commercial use only). This fork preserves all upstream source and copyright headers.
-
-## USB access for flashing (per platform)
-
-The radio is flashed over USB DFU. In DFU mode it enumerates as the STM32 bootloader, VID:PID `0483:df11`
-(the loader's default device). In normal mode, running the firmware, it is the CPS serial port `1fc9:0094`
-(used to load keys, not to flash). USB access differs by host:
-
-- **Linux (native):** the bundled udev rule covers normal mode (`1fc9:0094`) but not DFU. Install it and add
-  a rule for `0483:df11` so the loader can reach the radio without root:
-  ```sh
-  sudo cp MDUV380_firmware/tools/udev/99-gd77.rules /etc/udev/rules.d/
-  echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE="0666", GROUP="plugdev"' \
-    | sudo tee /etc/udev/rules.d/99-stm32-dfu.rules
-  sudo udevadm control --reload-rules
-  ```
-- **Windows:** run the loader with Python + libusb, or use the OpenGD77 CPS. The DFU interface needs the
-  WinUSB/libusb driver (e.g. via Zadig) bound to `0483:df11` while the radio is in bootloader mode.
-- **WSL2:** USB is not passed through by default - attach the device with `usbipd-win`
-  (`usbipd bind`/`usbipd attach --wsl`) before running `flash.sh`, or just flash from Windows.
-
-Put the radio in DFU/bootloader mode (power on while holding PTT and the top side button -
-see the OpenGD77 install guide) before running `flash.sh` / the loader.
-
 ## Status
-
 **Verified on hardware (MD-UV390 10W Plus):**
 - Builds the official R20260131 source for the 10W target; output is structurally identical to the official
   release `OpenMDUV380_10W_PLUS.bin` (codec slot, `.data`/`.ccmram` layout, language tables, size) - the only
@@ -287,58 +413,9 @@ see the OpenGD77 install guide) before running `flash.sh` / the loader.
   firmware's encrypted transmissions to clear voice, and this firmware decrypts a stock radio's encrypted voice
   - including rapid back-to-back calls (the receiver locks the new call's MI from the in-band Late-Entry).
   Cross-checked with HackRF captures + DSD-FME.
-- AES key/value storage persists in the SPI-flash custom-data region (survives reboot and firmware flash);
-  loaded via the host tool below.
+- Keys live in the stock TYT key table in SPI flash, so they survive reboots, firmware flashes and a swap back
+  to stock TYT firmware (AES-256 slots); loaded with `aes_key_tool.py` or the GUI (see "Keys").
 
-## Loading a key (host tool)
-With the radio connected over USB (it enumerates as an OpenGD77 CPS serial port, VID:PID `1fc9:0094`):
-```sh
-pip install pyserial
-python3 MDUV380_firmware/tools/aes_key_tool.py --key <64-hex> --keyid 1 [--tx-key 1] [--port COM4]   # AES-256
-python3 MDUV380_firmware/tools/aes_key_tool.py --ep-key <10-hex> --keyid 2                            # Motorola EP
-python3 MDUV380_firmware/tools/aes_key_tool.py --show                                                 # what each slot holds
-python3 MDUV380_firmware/tools/aes_key_tool.py --keyid 2 --style plain|tyt|auto                          # key-ID style (TX signalling)
-```
-The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, then asks the radio for a check value
-of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
-with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
-stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
-contains key bytes. Keys can also be entered on the radio under Menu > Crypto Keys (slot, then algorithm, ID style, key).
-
-**View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
-Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
-the unlocked radio can read the key). The screen carries no warning text. For a release build, compile with
-`-DDMR_KEY_VIEW=0`: the row and the viewer are removed entirely. The key loader never reads key bytes back from the
-radio (it only compares a 16-bit check value) whatever this flag is set to.
-
-**Reading keys back over USB.** No key command returns key bytes, but the radio's ordinary CPS flash read (`'R'`,
-area 1, used for codeplug backups) reads the key table in SPI flash in every build, `DMR_KEY_VIEW` or not. The table
-(0xD9F9C, 100 bytes per slot) holds each key wrapped by AES-256 under two fixed constants that are the same on every
-radio, so anyone with the radio and a USB cable can recover its keys: treat a lost radio as a key compromise. The
-GUI's **Reveal Key** does this on purpose, after asking, for the owner's review (`tools/stock_key_table.py`); it puts
-the key in the window only, never in the console or log.
-
-**Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
-accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
-tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
-
-**Which key a channel transmits with.** Each DMR channel has an **Encrypt TX** setting (Menu > Channel Details):
-
-| Encrypt TX | The channel transmits with |
-|---|---|
-| Inherit (default) | the **global TX key** |
-| Key 1..15 | that key slot, whatever the global TX key is |
-| Off | nothing: always clear |
-
-The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Crypto Keys > Global TX key, or with
-"Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
-but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
-different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Encrypt TX set to its slot.
-Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
-and when it joins a call part-way through it tries the channel's own TX key first.
-
-Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
-the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
-channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
-table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
-the radio's Crypto Keys menu shows it too.
+## Upstream / licence
+OpenGD77 by Roger Clark VK3KYY and contributors - see `MDUV380_firmware/tools/license.txt` and upstream headers
+(BSD-3-clause style, non-commercial use only). This fork preserves all upstream source and copyright headers.
