@@ -3,8 +3,9 @@
  *
  * Lets the user enter/replace/clear the AES key slots and pick the global TX key,
  * all without a PC. (Per-channel privacy is set in the Channel Details menu.)
- * A slot holds either an AES-256 key (64 hex digits) or a Motorola Enhanced Privacy (RC4)
- * key (40 bits, 10 hex digits). Flow: pick a slot, GREEN, choose AES-256 or EP, GREEN, type the key.
+ * A slot holds an AES-256 key (64 hex digits), a Motorola Enhanced Privacy (RC4) key (40 bits, 10 hex
+ * digits) or a TYT EP key (the stock TYT "Enhanced" mode, 128 bits, 32 hex digits; scrambling, not
+ * encryption: see crypto/dmr_tyt_ep.h). Flow: pick a slot, GREEN, choose the algorithm, GREEN, type the key.
  * Keys are stored in the same OpenGD77 custom-data "AESK" block
  * (SPI-flash 0x20000) the host aes_key_store.py / the CHIRP module use, so the
  * format is shared (see crypto/dmr_aes_hook.c). Key material is never displayed.
@@ -27,6 +28,7 @@
 #include "crypto/dmr_aes.h"
 #include "crypto/dmr_aes_hook.h"
 #include "crypto/dmr_ep.h"
+#include "crypto/dmr_tyt_ep.h"
 #include <string.h>
 
 
@@ -58,12 +60,26 @@ static struct
 	uint8_t  choice;      // chooser row: 0 = AES-256, 1 = EP, 2 = ID style, 3 = View key (only when the slot holds a key)
 	uint8_t  style;       // wire key-ID style being set for the slot (DMR_KEYID_STYLE_*)
 	bool     editing;     // hex editor active
-	bool     newEp;       // kind being entered: false = AES-256 (64 nibbles), true = Enhanced Privacy (10)
-	uint8_t  editLen;     // nibbles in the editor: 64 (AES) or 10 (EP)
+	uint8_t  newKind;     // kind being entered: KIND_AES (64 nibbles), KIND_EP (10), KIND_TYT (32)
+	uint8_t  editLen;     // nibbles in the editor: 64, 10 or 32
 	uint8_t  editKeyId;   // key id being edited (1..15)
 	int16_t  editPos;     // cursor nibble 0..63
 	uint8_t  nib[64];     // editor nibble buffer (cleared after save/cancel)
 } s_aes DMR_AES_CCM;
+// The kinds a slot can hold, in chooser order (the chooser rows CH_AES/CH_EP/CH_TYT below match them).
+enum { KIND_AES = 0, KIND_EP = 1, KIND_TYT = 2 };
+
+static uint8_t kindOfSlot(uint8_t keyId)
+{
+	uint8_t alg = dmrAesSlotAlg(keyId);
+	return (alg == DMR_EP_ALG_ID) ? KIND_EP : ((alg == DMR_ALG_TYT_EP) ? KIND_TYT : KIND_AES);
+}
+
+static uint8_t kindNibbles(uint8_t kind)
+{
+	return (kind == KIND_EP) ? (2 * DMR_EP_KEY_BYTES) : ((kind == KIND_TYT) ? (2 * DMR_TYT_EP_KEY_BYTES) : (2 * DMR_AES_KEY_BYTES));
+}
+
 // NB: persistent menu state lives in CCM (above) to spare main SRAM, and the per-tick
 // exit code is a LOCAL threaded through handleEvent, not a static. (The AMBE codec does
 // not hardcode its buffer addresses, see codec.h; main-RAM .bss may move.)
@@ -103,7 +119,7 @@ menuStatus_t menuAESKeys(uiEvent_t *ev, bool isFirstRun)
 		s_aes.choice   = 0;
 		s_aes.style    = DMR_KEYID_STYLE_AUTO;
 		s_aes.editing  = false;
-		s_aes.newEp    = false;
+		s_aes.newKind  = KIND_AES;
 		s_aes.editLen  = 64;
 		s_aes.dirtyTx  = false;
 		s_aes.editPos  = 0;
@@ -173,7 +189,8 @@ static void updateScreen(void)
 			int keyId = mNum + 1;
 			if (s_aes.keyMask & (1u << keyId))
 			{
-				value = (dmr_aes_slot_alg((uint8_t)keyId) == DMR_EP_ALG_ID) ? "EP" : "set";
+				uint8_t kind = kindOfSlot((uint8_t)keyId);
+				value = (kind == KIND_EP) ? "EP" : ((kind == KIND_TYT) ? "TYT" : "set");
 			}
 			else
 			{
@@ -262,14 +279,14 @@ static void handleEvent(uiEvent_t *ev, menuStatus_t *exitCode)
 			updateScreen();
 			return;
 		}
-		// GREEN opens the algorithm chooser for this slot (AES-256 / EP), then the hex editor.
+		// GREEN opens the algorithm chooser for this slot (AES-256 / EP / TYT EP), then the hex editor.
 		// The chooser starts on the kind the slot already holds (AES-256 when empty).
 		if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
 		{
 			s_aes.choosing  = true;
 			s_aes.editKeyId = (uint8_t)keyId;
-			s_aes.newEp     = ((s_aes.keyMask & (1u << keyId)) != 0) && (dmr_aes_slot_alg((uint8_t)keyId) == DMR_EP_ALG_ID);
-			s_aes.choice    = s_aes.newEp ? 1 : 0;
+			s_aes.newKind   = ((s_aes.keyMask & (1u << keyId)) != 0) ? kindOfSlot((uint8_t)keyId) : KIND_AES;
+			s_aes.choice    = s_aes.newKind;
 			s_aes.style     = dmrAesKeyStyle((uint8_t)keyId);
 			chooserUpdateScreen();
 			return;
@@ -298,8 +315,10 @@ static void handleEvent(uiEvent_t *ev, menuStatus_t *exitCode)
 	}
 }
 
-// ---- chooser: slot -> AES-256 / EP / ID style (/ View key, dev builds) -> hex editor ---------------
-enum { CH_AES = 0, CH_EP, CH_STYLE, CH_VIEW };
+// ---- chooser: slot -> AES-256 / EP / TYT EP / ID style (/ View key, dev builds) -> hex editor -------
+enum { CH_AES = KIND_AES, CH_EP = KIND_EP, CH_TYT = KIND_TYT, CH_STYLE, CH_VIEW };
+#define CH_ROW_Y0   26
+#define CH_ROW_H    12    // five rows (with View key) end above the hints at y = 88
 
 static bool slotHasKey(void)
 {
@@ -333,22 +352,24 @@ static void chooserUpdateScreen(void)
 {
 	char title[20];
 	char row[24];
-	uint8_t cur = slotHasKey() ? dmr_aes_slot_alg(s_aes.editKeyId) : 0;
+	uint8_t cur = slotHasKey() ? dmrAesSlotAlg(s_aes.editKeyId) : 0;
 
 	displayClearBuf();
 	snprintf(title, sizeof title, "Key %d", s_aes.editKeyId);
 	displayPrintCentered(2, title, FONT_SIZE_2);
-	displayPrintCentered(14, (cur == 0) ? "slot is empty" : ((cur == DMR_EP_ALG_ID) ? "now: EP key" : "now: AES-256 key"), FONT_SIZE_1);
+	displayPrintCentered(14, (cur == 0) ? "slot is empty" : ((cur == DMR_EP_ALG_ID) ? "now: EP key" :
+			((cur == DMR_ALG_TYT_EP) ? "now: TYT EP key" : "now: AES-256 key")), FONT_SIZE_1);
 
 	for (int i = 0; i < chooserCount(); i++)
 	{
 		char name[16];
 		if (i == CH_AES)        { snprintf(name, sizeof name, "AES-256"); }
 		else if (i == CH_EP)    { snprintf(name, sizeof name, "EP (RC4)"); }
+		else if (i == CH_TYT)   { snprintf(name, sizeof name, "TYT EP"); }
 		else if (i == CH_STYLE) { snprintf(name, sizeof name, "ID:%s", styleName(s_aes.style)); }
 		else                    { snprintf(name, sizeof name, "View key"); }
 		snprintf(row, sizeof row, "%c %s %c", (s_aes.choice == i) ? '>' : ' ', name, (s_aes.choice == i) ? '<' : ' ');
-		displayPrintCentered(26 + i * 14, row, FONT_SIZE_2);
+		displayPrintCentered(CH_ROW_Y0 + i * CH_ROW_H, row, FONT_SIZE_2);
 	}
 
 	const char *hint = (s_aes.choice == CH_STYLE) ? "L/R:ID style" : ((s_aes.choice == CH_VIEW) ? "GRN:show key" : "GRN:enter key");
@@ -411,10 +432,10 @@ static void chooserHandleEvent(uiEvent_t *ev)
 			return;
 		}
 #endif
-		s_aes.newEp    = (s_aes.choice == CH_EP);
+		s_aes.newKind  = s_aes.choice;   // CH_AES / CH_EP / CH_TYT are the kinds
 		s_aes.choosing = false;
 		s_aes.editing  = true;
-		s_aes.editLen  = s_aes.newEp ? (2 * DMR_EP_KEY_BYTES) : (2 * DMR_AES_KEY_BYTES);
+		s_aes.editLen  = kindNibbles(s_aes.newKind);
 		s_aes.editPos  = 0;
 		memset(s_aes.nib, 0, sizeof s_aes.nib);
 		editorUpdateScreen();
@@ -430,10 +451,10 @@ static void viewUpdateScreen(void)
 	char line[GRID_COLS + 1];
 	char title[24];
 	int kind = dmrAesViewKey(s_aes.editKeyId, key);
-	int nbytes = (kind == 2) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES;
+	int nbytes = (kind == 2) ? DMR_EP_KEY_BYTES : ((kind == 3) ? DMR_TYT_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
 
 	displayClearBuf();
-	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, (kind == 2) ? "EP" : "AES-256");
+	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, (kind == 2) ? "EP" : ((kind == 3) ? "TYT EP" : "AES-256"));
 	displayPrintCentered(2, (kind == 0) ? "slot empty" : title, FONT_SIZE_2);
 
 	for (int r = 0; r < GRID_ROWS && (r * GRID_COLS / 2) < nbytes && kind != 0; r++)
@@ -450,7 +471,14 @@ static void viewUpdateScreen(void)
 	}
 	memset(key, 0, sizeof key);
 
-	if (kind != 0)
+	if (kind == 3)
+	{
+		// TYT EP announces 0xF0|slot in its burst-F single block, whatever the ID style.
+		char sig[24];
+		snprintf(sig, sizeof sig, "TX ID: 0x%02X", dmr_tyt_ep_wire_key_id(s_aes.editKeyId));
+		displayPrintCentered(88, sig, FONT_SIZE_1);
+	}
+	else if (kind != 0)
 	{
 		// How this key's ID goes out on the air when TX'ing with it: the style, and the byte it produces.
 		uint8_t alg  = (kind == 2) ? DMR_EP_ALG_ID : DMR_ALG_AES256;
@@ -484,9 +512,11 @@ static void editorUpdateScreen(void)
 	char title[20];
 
 	displayClearBuf();
-	snprintf(title, sizeof title, s_aes.newEp ? "Enter EP Key %d" : "Enter Key %d", s_aes.editKeyId);
+	snprintf(title, sizeof title, (s_aes.newKind == KIND_EP) ? "Enter EP Key %d" :
+			((s_aes.newKind == KIND_TYT) ? "TYT EP Key %d" : "Enter Key %d"), s_aes.editKeyId);
 	displayPrintCentered(2, title, FONT_SIZE_2);
-	displayPrintCentered(14, s_aes.newEp ? "40-bit: 10 hex" : "as in TYT CPS", FONT_SIZE_1);
+	displayPrintCentered(14, (s_aes.newKind == KIND_EP) ? "40-bit: 10 hex" :
+			((s_aes.newKind == KIND_TYT) ? "128-bit: 32 hex" : "as in TYT CPS"), FONT_SIZE_1);
 
 	for (int r = 0; r < GRID_ROWS; r++)
 	{
@@ -525,9 +555,13 @@ static void editorSave(void)
 	}
 
 	dmrAesEnsureCustomDataRegion();
-	if (s_aes.newEp)
+	if (s_aes.newKind == KIND_EP)
 	{
 		dmrAesStoreKeyEp(s_aes.editKeyId, key);   // 5-byte RC4 key; replaces whatever the slot held
+	}
+	else if (s_aes.newKind == KIND_TYT)
+	{
+		dmrAesStoreKeyTytEp(s_aes.editKeyId, key);   // 16-byte TYT EP key; computes its mask
 	}
 	else
 	{

@@ -35,6 +35,8 @@
 #include "interfaces/gps.h"
 #include "crypto/dmr_aes.h"
 #include "crypto/dmr_ep.h"
+#include "crypto/dmr_tyt_ep.h"
+#include "crypto/dmr_aes_hook.h"
 
 #if defined(CPU_MK22FN512VLL12)
 // On MK22, isnan macro has a bug, circumvent it
@@ -696,7 +698,9 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						}
 						else
 						{
-							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, (dmr_aes_slot_alg(tmpChannel.encrypt) == DMR_EP_ALG_ID) ? "Key %u EP" : "Key %u", tmpChannel.encrypt);
+							uint8_t alg = dmrAesSlotAlg(tmpChannel.encrypt);
+							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, (alg == DMR_EP_ALG_ID) ? "Key %u EP" :
+									((alg == DMR_ALG_TYT_EP) ? "Key %u TYT" : "Key %u"), tmpChannel.encrypt);
 						}
 						break;
 					case CH_DETAILS_DMR_FORCE_DMO:

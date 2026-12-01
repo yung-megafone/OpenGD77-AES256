@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/.." || exit 1
 OUT=${TMPDIR:-/tmp}/opengd77-tests
 mkdir -p "$OUT"
-CRYPTO="application/source/crypto/dmr_aes.c application/source/crypto/dmr_ep.c"
+CRYPTO="application/source/crypto/dmr_aes.c application/source/crypto/dmr_ep.c application/source/crypto/dmr_tyt_ep.c"
 CMAC="application/source/crypto/dmr_cmac.c"
 HOOK="application/source/crypto/dmr_aes_hook.c"
 fails=0
@@ -21,6 +21,7 @@ run test_dmr_ep       -Iapplication/include -Iapplication/include/crypto tests/t
 run test_emb_sb       -Iapplication/include -Iapplication/include/crypto tests/test_emb_sb.c $CRYPTO
 run test_le_mi        -Iapplication/include -Iapplication/include/crypto tests/test_le_mi.c $CRYPTO
 run test_key_check    -Itests/stubs -Iapplication/include tests/test_key_check.c $HOOK $CRYPTO
+run test_tyt_ep       -Itests/stubs -Iapplication/include tests/test_tyt_ep.c $HOOK $CRYPTO
 run test_ep_rx        -Itests/stubs -Iapplication/include tests/test_ep_rx.c $HOOK $CRYPTO
 run test_ep_tx        -Itests/stubs -Iapplication/include tests/test_ep_tx.c $HOOK $CRYPTO
 run test_rx_bootstrap -Itests/stubs -Iapplication/include tests/test_rx_bootstrap.c $HOOK $CRYPTO
