@@ -104,8 +104,18 @@ def mask_payload(payload):
     return payload.hex(" ")
 
 
+def mask_reply(payload, reply):
+    """Hex of a reply for logs. Flash reads ('R') may carry key-table bytes, so only their header is shown."""
+    if payload[:1] == b"R" and len(reply) > 3:
+        return "%s <%d bytes of flash data hidden>" % (reply[:3].hex(" "), len(reply) - 3)
+    return reply.hex(" ") or "(nothing)"
+
+
 def describe(payload):
     """A short name for a command, for logs."""
+    if payload[:1] == b"R" and len(payload) >= 8:
+        return "read %d bytes of flash area %d at 0x%X" % (int.from_bytes(payload[6:8], "big"), payload[1],
+                                                           int.from_bytes(payload[2:6], "big"))
     if len(payload) < 2 or payload[0] != CMD:
         return "?"
     sub = payload[1]
@@ -137,7 +147,7 @@ class Radio:
             print("  >> %s\n  << %s" % (payload[:3].hex() + ("..." if len(payload) > 3 else ""), buf.hex() or "(nothing)"))
         if self.log:
             self.log(">>", "%s   (%s)" % (mask_payload(payload), describe(payload)))
-            self.log("<<", buf.hex(" ") or "(nothing)")
+            self.log("<<", mask_reply(payload, buf))
         return buf
 
     def open_cps(self):

@@ -31,7 +31,7 @@ class KeysTab(QWidget):
         super().__init__()
         self.win = win
         self.slots = {}             # slot -> SlotCheck from the last read
-        self.tx_key = None          # set by this tool this session; the radio cannot report it
+        self.tx_key = None          # the slot flagged as global TX key in the radio's key table (None = not read)
         self.busy = False
         self._generated = None      # the last generated key, while it is still the field's text
         self._generated_seen = False
@@ -62,9 +62,8 @@ class KeysTab(QWidget):
 
         self.table = QTableWidget(keys.SLOT_MAX, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.horizontalHeaderItem(5).setToolTip("The global TX key this tool selected in this session: the key "
-                                                      "channels set to Encrypt TX: Inherit transmit with. The radio "
-                                                      "has no command to report it, so it is blank until set here.")
+        self.table.horizontalHeaderItem(5).setToolTip("The global TX key: the key channels set to Encrypt TX: Inherit "
+                                                      "transmit with. Read from the TX flag in the radio's key table.")
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
         self.table.setAlternatingRowColors(True)
@@ -88,9 +87,9 @@ class KeysTab(QWidget):
         self.table.itemSelectionChanged.connect(self._slot_selected)
         ll.addWidget(self.table, 1)
         note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
-                      "(RAM). Global TX is the key for channels whose Encrypt TX is Inherit; a channel set to a key "
-                      "slot or Off overrides it. It shows the key selected from here this session; the radio "
-                      "cannot report it.")
+                      "(RAM): comparing them never moves key bytes. Global TX is the key for channels whose "
+                      "Encrypt TX is Inherit; a channel set to a key slot or Off overrides it. Reveal Key reads "
+                      "a slot's key back from the radio's flash.")
         note.setObjectName("Hint")
         note.setWordWrap(True)
         ll.addWidget(note)
@@ -164,6 +163,11 @@ class KeysTab(QWidget):
         b1.addWidget(self.write_btn)
         b1.addWidget(self.verify_btn)
         b1.addWidget(self.style_btn)
+        self.reveal_key_btn = QPushButton("Reveal Key")
+        self.reveal_key_btn.setToolTip("Read this slot's key back from the radio's SPI flash and put it in the key "
+                                       "field. Asks first; the key is never written to the console or log.")
+        self.reveal_key_btn.clicked.connect(self.reveal_key)
+        b1.addWidget(self.reveal_key_btn)
         form.addRow(b1)
 
         b2 = QHBoxLayout()
@@ -255,11 +259,11 @@ class KeysTab(QWidget):
             self.key_hint.setStyleSheet("")
         elif self._is_generated():
             if self._generated_seen:
-                self.key_hint.setText("New random key. Keep a copy: the radio never returns keys over USB.")
+                self.key_hint.setText("New random key. Keep a copy for the other radios that need it.")
                 self.key_hint.setStyleSheet("color: %s;" % theme.status_color("ok"))
             else:
-                self.key_hint.setText("New random key. Press Show and keep a copy before writing: "
-                                      "the radio never returns keys over USB.")
+                self.key_hint.setText("New random key. Press Show and keep a copy for the other radios that "
+                                      "need it (Reveal Key can read it back later).")
                 self.key_hint.setStyleSheet("color: %s;" % theme.status_color("warn"))
         else:
             err = keys.key_error(text, self.current_kind())
@@ -272,7 +276,7 @@ class KeysTab(QWidget):
         valid = keys.key_error(self.key_edit.text(), self.current_kind()) is None
         self.read_btn.setEnabled(ready)
         self.write_btn.setEnabled(ready and valid)
-        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn, self.gen_btn):
+        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn, self.gen_btn, self.reveal_key_btn):
             b.setEnabled(ready)
 
     def _show_result(self, lines, state):
@@ -399,18 +403,74 @@ class KeysTab(QWidget):
             return
         self.win.set_status("Reading all slots...")
 
-        def done(checks):
+        def job():
+            checks = svc.read_all()
+            try:
+                tx = svc.read_global_tx()
+            except (keys.TableError, keys.KeyToolError) as e:
+                self.win.bus.log("warn", "could not read the global TX flag: %s" % e)
+                tx = None
+            return checks, tx
+
+        def done(out):
+            checks, tx = out
+            self.tx_key = tx
             self.slots = {i + 1: c for i, c in enumerate(checks)}
             sel = self.current_slot()
             self._fill_table()
             self.table.selectRow(sel - 1)
             used = sum(1 for c in checks if keys.occupied(c))
-            self.read_note.setText("%d of %d slots hold a key." % (used, len(checks)))
+            self.read_note.setText("%d of %d slots hold a key. Global TX key: %s." % (
+                used, len(checks), "unknown" if tx is None else ("slot %d" % tx if tx else "none")))
             for i, c in enumerate(checks, 1):
                 self.win.bus.log("out", keys.check_lines(i, c))
             self.win.set_status("Read %d slots" % len(checks), "ok")
 
-        self.win.jobs.radio(svc.read_all, on_done=done, on_error=lambda e: self._fail("Reading the slots", e))
+        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Reading the slots", e))
+
+    def reveal_key(self):
+        slot = self.current_slot()
+        c = self.slots.get(slot)
+        if c is not None and not keys.occupied(c):
+            self._show_result(["slot %d holds no key: nothing to reveal" % slot], "info")
+            return
+        r = QMessageBox.question(
+            self, "Reveal slot %d's key?" % slot,
+            "This reads the radio's key table from its SPI flash over USB and puts slot %d's key in the key "
+            "field, in clear when you press Show.\n\nThe key is not written to the console or the log file. "
+            "Anyone who can see this screen can read it.\n\nReveal the key?" % slot)
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        svc = self._target()
+        if not svc:
+            return
+        self.win.set_status("Reading slot %d's key from flash..." % slot)
+
+        def done(k):
+            if k.kind == keys.KIND_EMPTY:
+                self._show_result(["slot %d: the key table holds no key for this slot" % slot], "warn")
+                self.win.set_status("Slot %d holds no key" % slot)
+                return
+            self.alg.blockSignals(True)
+            self.alg.setCurrentIndex(self.alg.findData(k.kind))
+            self.alg.blockSignals(False)
+            self._generated = None
+            self.key_edit.setText(k.key.hex())
+            self.reveal.setChecked(True)
+            btn = self.style_group.button(k.style)
+            if btn:
+                btn.setChecked(True)
+            c = self.slots.get(slot)
+            lines = ["slot %d: %s key read from flash (%d hex chars), style %s%s"
+                     % (slot, keys.KINDS[k.kind], len(k.key) * 2, keys.STYLE_LABELS.get(k.style, "?"),
+                        ", global TX key" if k.tx else "")]
+            if c is not None and c.check_flash != keys.kt.check16(k.key):
+                lines.append("MISMATCH: it does not match the slot's flash check %04x" % c.check_flash)
+            self._show_result(lines, "info")
+            self.win.bus.log("info", "slot %d's key revealed in the window (not logged)" % slot)
+            self.win.set_status("Slot %d's key is in the key field" % slot, "ok")
+
+        self.win.jobs.radio(svc.reveal, slot, on_done=done, on_error=lambda e: self._fail("Revealing slot %d" % slot, e))
 
     def write_key(self):
         slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
@@ -418,15 +478,6 @@ class KeysTab(QWidget):
         if err:
             self._fail("Write", err)
             return
-        if self._is_generated() and not self._generated_seen:
-            r = QMessageBox.warning(
-                self, "Key not recorded",
-                "This key was generated here and has not been shown. Once it is written the field is cleared, "
-                "and the radio never gives keys back over USB: other radios could not be given the same key.\n\n"
-                "Write it anyway?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-            if r != QMessageBox.StandardButton.Yes:
-                return
         svc = self._target()
         if not svc:
             return
