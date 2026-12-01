@@ -1117,6 +1117,7 @@ void dmrAesTxStuffMI(uint16_t *b72)
 /* The old 27-byte FEC-octet TX crypt is gone — encryption is at the codec layer above. */
 void dmrAesTxVoice(uint8_t *ambe, int seq) { (void)ambe; (void)seq; }
 int  dmrAesTxActive(void) { return s_txActive; }
+int  dmrAesTxTytActive(void) { return s_tytTxActive; }
 void dmrAesTxEnd(void)
 {
     if (s_txActive)
@@ -1143,7 +1144,12 @@ int dmrAesTxEmbSb(uint8_t out4[4])
     {
         /* What a stock TYT EP call sends: alg field 5 (the AES-256 value) and key id 0xF0|slot (0x78D for
          * Privacy No. 1). Without the Privacy bit no receiver treats it as an AES call. */
+#ifdef TYT_EP_TX_SB
+        /* Build-time experiment (make TYT_EP_TX_SB=0x4AF): send this exact 11-bit value, [key:8][alg:3]. */
+        dmr_emb_sb_build((uint8_t)(((TYT_EP_TX_SB) >> 3) & 0xFF), (uint8_t)((TYT_EP_TX_SB) & 0x07), out4);
+#else
         dmr_emb_sb_build(dmr_tyt_ep_wire_key_id(s_tytTxSlot), DMR_TYT_EP_SB_ALG, out4);
+#endif
         return 1;
     }
     if (!s_txActive) { return 0; }

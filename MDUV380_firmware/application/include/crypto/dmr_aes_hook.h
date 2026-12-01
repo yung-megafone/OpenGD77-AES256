@@ -65,6 +65,7 @@ void dmrAesTxVoice(uint8_t *ambe, int seq);
 void dmrAesTxCodecFrame(uint16_t *b49);            /* encrypt 49 AMBE params during encode */
 void dmrAesTxStuffMI(uint16_t *b72);               /* stuff Late-Entry MI into post-ECC codeword */
 int  dmrAesTxActive(void);
+int  dmrAesTxTytActive(void);                      /* the current TX call scrambles with TYT EP (no AES stream) */
 void dmrAesTxEnd(void);
 int  dmrAesTxEmbSb(uint8_t out4[4]);               /* burst-F EMB Late-Entry Single Block (alg/key) */
 #ifdef DMR_AES_DIAG_PATTERN

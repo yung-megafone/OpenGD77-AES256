@@ -140,6 +140,11 @@ $(error DMR_AES_DIAG_PATTERN and DMR_AES_DIAG_ENCPAT are mutually exclusive TX d
 endif
 
 ENABLED_FLAGS = $(strip $(foreach f,$(ALL_FLAGS),$(if $(filter 1,$($(f))),$(f))))
+# TYT EP experiment: the 11-bit burst-F single block a TYT EP call transmits, as dsd-fme -Z prints it
+# (e.g. TYT_EP_TX_SB=0x4AF). Unset: alg 5, key 0xF0|slot. Listed in `make flags`, so flash.sh rebuilds on a change.
+ifneq ($(TYT_EP_TX_SB),)
+ENABLED_FLAGS += TYT_EP_TX_SB=$(TYT_EP_TX_SB)
+endif
 DEFS += $(addprefix -D,$(ENABLED_FLAGS))
 
 # RAM headroom floors, checked after every link (see the size report; 134697852 = 0x0807537C,

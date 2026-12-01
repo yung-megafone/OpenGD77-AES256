@@ -112,12 +112,14 @@ int main(void)
     /* 6) TX: no AES signalling, the single block names the key, the voice is scrambled */
     dmrAesTxStart(4, 0x12345678u);
     CHECK(!dmrAesTxActive(), "TYT EP TX is not an AES stream (no PI header, no Privacy bit, no late entry)");
+    CHECK(dmrAesTxTytActive(), "TYT EP TX active (keeps the call tail scrambled)");
     { uint8_t sb[4], ref[4]; dmr_emb_sb_build(0xF4, 5, ref);
       CHECK(dmrAesTxEmbSb(sb) == 1 && memcmp(sb, ref, 4) == 0, "burst-F single block: alg 5, key 0xF4"); }
     to_b49(REAL[0][1], b); dmrAesTxCodecFrame(b); CHECK(eq_b49(b, REAL[0][0]), "TX scrambles like the stock radio");
     { uint16_t m72[72]; memset(m72, 0, sizeof m72); dmrAesTxStuffMI(m72); int z = 1; for (int i = 0; i < 72; i++) z &= (m72[i] == 0);
       CHECK(z, "no late-entry MI stuffed"); }
     dmrAesTxEnd();
+    CHECK(!dmrAesTxTytActive(), "TYT EP TX ends with the call");
     { uint8_t sb[4]; CHECK(dmrAesTxEmbSb(sb) == 0, "single block stops at call end"); }
     to_b49(REAL[0][1], b); dmrAesTxCodecFrame(b); CHECK(eq_b49(b, REAL[0][1]), "TX clear after call end");
     dmrAesTxStart(5, 0x12345678u);
