@@ -285,14 +285,27 @@ before running `flash.sh` / the loader.
 - AES key/value storage persists in the SPI-flash custom-data region (survives reboot and firmware flash);
   loaded via the host tool below.
 
-## Loading an AES key (host tool)
+## Loading a key (host tool)
 With the radio connected over USB (it enumerates as an OpenGD77 CPS serial port, VID:PID `1fc9:0094`):
 ```sh
-pip install -r MDUV380_firmware/tools/requirements.txt
-python3 MDUV380_firmware/tools/aes_key_store.py --key <64-hex-chars> --keyid 1 [--tx-key 1] [--port COM4]
+pip install pyserial
+python3 MDUV380_firmware/tools/aes_key_tool.py --key <64-hex> --keyid 1 [--tx-key 1] [--port COM4]   # AES-256
+python3 MDUV380_firmware/tools/aes_key_tool.py --ep-key <10-hex> --keyid 2                            # Motorola EP
+python3 MDUV380_firmware/tools/aes_key_tool.py --show                                                 # what each slot holds
+python3 MDUV380_firmware/tools/aes_key_tool.py --keyid 2 --style plain|tyt|auto                          # key-ID style (TX signalling)
 ```
-`aes_key_store.py` writes the key into the OpenGD77 custom-data region (`CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS`)
-using the same CPS flash protocol the CPS uses, so it persists across reboots and firmware flashes. The
-firmware reads it lazily on the first encrypted call. `--tx-key N` selects which key id to transmit with
-(`0` = encrypted TX off); `--show` dumps the stored block. The on-radio key-entry menu is a planned
-alternative.
+The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, then asks the radio for a check value
+of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
+with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
+stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
+contains key bytes. Keys can also be entered on the radio under Menu > Crypto Keys (slot, then algorithm, ID style, key).
+
+**View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
+Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
+the unlocked radio can read the key). The screen carries no warning text. For a release build, compile with
+`-DDMR_KEY_VIEW=0`: the row and the viewer are removed entirely. The key loader never reads key bytes back from the
+radio (it only compares a 16-bit check value) whatever this flag is set to.
+
+**Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
+accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
+tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
