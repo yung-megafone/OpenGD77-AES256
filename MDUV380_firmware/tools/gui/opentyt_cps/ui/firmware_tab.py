@@ -17,7 +17,7 @@ MODE_HELP = {
     devices.MODE_NORMAL: ("Normal mode", "ok",
                           "The radio is running its firmware (USB 1fc9:0094): keys can be loaded, but it cannot be "
                           "flashed. To flash, turn it off, then power it on while holding PTT and the top side "
-                          "button: it comes up in DFU mode with a blank screen."),
+                          "button: it comes up in DFU mode."),
     devices.MODE_DFU: ("DFU mode", "warn",
                        "The radio is in its bootloader (USB 0483:df11) and ready to flash. Keys cannot be loaded "
                        "in this mode; power-cycle the radio to return to normal mode."),
