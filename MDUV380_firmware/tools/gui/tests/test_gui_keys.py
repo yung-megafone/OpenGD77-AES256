@@ -282,3 +282,29 @@ def test_reveal_empty_slot_reads_nothing(qapp, win):
     pump(qapp, win)
     assert "holds no key" in t.result.text()
     assert not any(p[:1] == b"R" and len(p) > 7 and int.from_bytes(p[6:8], "big") > 1 for p in win.sim_radio.commands)
+
+
+def test_tyt_ep_write_reveal_and_style(qapp, win, monkeypatch):
+    t = tab(win)
+    key = "00112233445566778899aabbccddeeff"
+    t.table.selectRow(11)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_TYT_EP))
+    assert not t.style_btn.isEnabled() and not t.style_group.button(keys.STYLE_PLAIN).isEnabled()
+    t.generate()
+    assert len(t.key_edit.text()) == 32                       # Generate follows the algorithm: 16 bytes
+    t.key_edit.setText(key)
+    t.write_key()
+    pump(qapp, win)
+    assert win.sim_radio.flash[12] == (keys.KIND_TYT_EP, bytes.fromhex(key))
+    assert 12 not in win.sim_radio.style                      # no style command for TYT EP
+    assert "VERIFIED" in t.result.text()
+    assert t.table.item(11, 1).text() == "TYT EP" and t.table.item(11, 4).text() == "0xF_ (fixed)"
+    assert key not in win.console.text().lower().replace(" ", "")
+    assert "--tyt-ep-key <32 hex chars hidden>" in win.console.text()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.reveal_key()
+    pump(qapp, win)
+    assert t.key_edit.text() == key and t.current_kind() == keys.KIND_TYT_EP
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    assert t.style_btn.isEnabled()

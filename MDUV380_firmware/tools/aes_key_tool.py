@@ -3,6 +3,8 @@
 
   python3 aes_key_tool.py --key <64 hex> [--keyid 1]       # DMRA AES-256 key
   python3 aes_key_tool.py --ep-key <10 hex> [--keyid 1]    # Motorola Enhanced Privacy (RC4, 40-bit) key
+  python3 aes_key_tool.py --tyt-ep-key <32 hex> [--keyid 1]  # TYT EP (stock TYT "Enhanced", 128-bit key): scrambling,
+                                                           # not encryption; not the same as --ep-key
   python3 aes_key_tool.py ... --style auto|plain|tyt       # how this key's ID is signalled on the air (see below)
   python3 aes_key_tool.py --keyid 3 --style plain          # change only the style of a slot that already holds a key
   python3 aes_key_tool.py --tx-key <id>                    # set the global TX key (0 = off), see below
@@ -40,17 +42,20 @@ CMD = ord('C')
 REFUSED = ord('-')                                 # 0x2d: the radio stored nothing
 SUB_SHOW_CPS, SUB_CLOSE = 0, 5
 SUB_SET_AES_KEY, SUB_SET_TX_KEY, SUB_SET_EP_KEY, SUB_KEY_CHECK, SUB_SET_STYLE = 0x80, 0x81, 0x87, 0x8D, 0x8E
+SUB_SET_TYT_EP_KEY = 0x8F
 SUB_RAM_AES_KEY, SUB_RAM_EP_KEY = 0x86, 0x8C       # bench commands; only listed so their key bytes get masked
-KIND_EMPTY, KIND_AES, KIND_EP = 0, 1, 2
-KINDS = {KIND_EMPTY: "empty", KIND_AES: "AES-256", KIND_EP: "EP (RC4)"}
-KEY_LEN = {KIND_AES: 32, KIND_EP: 5}
+KIND_EMPTY, KIND_AES, KIND_EP, KIND_TYT_EP = 0, 1, 2, 3
+KINDS = {KIND_EMPTY: "empty", KIND_AES: "AES-256", KIND_EP: "EP (RC4)", KIND_TYT_EP: "TYT EP"}
+KEY_LEN = {KIND_AES: 32, KIND_EP: 5, KIND_TYT_EP: 16}
+SET_KEY_SUB = {KIND_AES: SUB_SET_AES_KEY, KIND_EP: SUB_SET_EP_KEY, KIND_TYT_EP: SUB_SET_TYT_EP_KEY}
+KEY_FLAG = {KIND_AES: "--key", KIND_EP: "--ep-key", KIND_TYT_EP: "--tyt-ep-key"}
 STYLES = {"auto": 0, "plain": 1, "tyt": 2}
 STYLE_NAMES = {0: "auto", 1: "plain", 2: "tyt (0xF_)"}
 SLOT_MIN, SLOT_MAX = 1, 15
 BAUD = 115200
 
 # Where the key bytes start and how many there are, per key-carrying sub-command (payload = C, sub, id, key...).
-_KEY_PAYLOADS = {SUB_SET_AES_KEY: 32, SUB_SET_EP_KEY: 5, SUB_RAM_AES_KEY: 32, SUB_RAM_EP_KEY: 5}
+_KEY_PAYLOADS = {SUB_SET_AES_KEY: 32, SUB_SET_EP_KEY: 5, SUB_RAM_AES_KEY: 32, SUB_RAM_EP_KEY: 5, SUB_SET_TYT_EP_KEY: 16}
 
 SlotCheck = namedtuple("SlotCheck", "kind_flash check_flash kind_ram check_ram style")
 SlotCheck.__doc__ = "The radio's 0x8D reply for one slot: kind and 16-bit check of the flash and RAM copies, and the key-ID style."
@@ -80,8 +85,8 @@ def find_port():
 
 
 def parse_key(text, kind):
-    """Hex text -> key bytes for `kind` (KIND_AES or KIND_EP), or KeyFormatError with the CLI's message."""
-    flag, chars = ("--key", 64) if kind == KIND_AES else ("--ep-key", 10)
+    """Hex text -> key bytes for `kind` (KIND_AES, KIND_EP or KIND_TYT_EP), or KeyFormatError with the CLI's message."""
+    flag, chars = KEY_FLAG[kind], 2 * KEY_LEN[kind]
     try:
         key = bytes.fromhex(text.strip())
     except ValueError:
@@ -125,6 +130,7 @@ def describe(payload):
         SUB_CLOSE: "close CPS session",
         SUB_SET_AES_KEY: "write AES-256 key, slot %s" % arg,
         SUB_SET_EP_KEY: "write EP key, slot %s" % arg,
+        SUB_SET_TYT_EP_KEY: "write TYT EP key, slot %s" % arg,
         SUB_KEY_CHECK: "key check, slot %s" % arg,
         SUB_SET_STYLE: "set key-ID style, slot %s" % arg,
         SUB_SET_TX_KEY: "set global TX key %s" % arg,
@@ -238,8 +244,8 @@ def verify(radio, keyid, key, kind, style=None):
 
 
 def write_key(radio, keyid, key, kind, style=None):
-    """Write `key` (KIND_AES or KIND_EP) to `keyid`, optionally set its style, then verify. -> VerifyResult."""
-    radio.set_key(SUB_SET_AES_KEY if kind == KIND_AES else SUB_SET_EP_KEY, keyid, key)
+    """Write `key` (KIND_AES, KIND_EP or KIND_TYT_EP) to `keyid`, optionally set its style, then verify. -> VerifyResult."""
+    radio.set_key(SET_KEY_SUB[kind], keyid, key)
     if style is not None:
         radio.set_style(keyid, style)
     return verify_slot(radio, keyid, key, kind, style)
@@ -281,6 +287,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--key", help="AES-256 key, 64 hex chars")
     ap.add_argument("--ep-key", dest="epkey", help="Enhanced Privacy (RC4) key, 10 hex chars")
+    ap.add_argument("--tyt-ep-key", dest="tytkey", help="TYT EP key (the stock TYT 'Enhanced' mode), 32 hex chars; "
+                    "scrambling with a fixed 49-bit mask, not encryption")
     ap.add_argument("--keyid", type=int, default=1, help="key slot 1..15 (default 1)")
     ap.add_argument("--style", choices=sorted(STYLES), default=None, help="how the key ID is signalled when transmitting with this key (default: leave unchanged)")
     ap.add_argument("--tx-key", dest="txkey", type=int, default=None, help="global TX key: the slot channels set to Encrypt TX: Inherit transmit with (0 = off)")
@@ -289,16 +297,18 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="print the raw bytes exchanged")
     a = ap.parse_args()
 
-    if a.key is None and a.epkey is None and a.txkey is None and not a.show and a.style is None:
-        sys.exit("nothing to do: pass --key, --ep-key, --style, --tx-key or --show")
-    if a.key is not None and a.epkey is not None:
-        sys.exit("--key and --ep-key set the same slot: use one per run")
+    if a.key is None and a.epkey is None and a.tytkey is None and a.txkey is None and not a.show and a.style is None:
+        sys.exit("nothing to do: pass --key, --ep-key, --tyt-ep-key, --style, --tx-key or --show")
+    if sum(x is not None for x in (a.key, a.epkey, a.tytkey)) > 1:
+        sys.exit("--key, --ep-key and --tyt-ep-key set the same slot: use one per run")
     key = kind = None
     try:
         if a.key is not None:
             key, kind = parse_key(a.key, KIND_AES), KIND_AES
         if a.epkey is not None:
             key, kind = parse_key(a.epkey, KIND_EP), KIND_EP
+        if a.tytkey is not None:
+            key, kind = parse_key(a.tytkey, KIND_TYT_EP), KIND_TYT_EP
         if key is not None or a.style is not None:
             check_slot(a.keyid)
     except KeyFormatError as e:

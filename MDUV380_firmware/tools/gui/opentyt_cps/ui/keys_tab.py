@@ -108,11 +108,17 @@ class KeysTab(QWidget):
         self.alg = QComboBox()
         self.alg.addItem("AES-256  (64 hex)", keys.KIND_AES)
         self.alg.addItem("EP / RC4  (10 hex)", keys.KIND_EP)
+        self.alg.addItem("TYT EP  (32 hex, scrambling)", keys.KIND_TYT_EP)
         self.alg.setItemData(1, "Enhanced Privacy: MotoTRBO EP, the same as the stock TYT firmware's Universal RC4. "
-                                "Not TYT's own 'TYT EP' mode (128-bit key, 32 hex), which is not supported.",
+                                "Not TYT's own 'TYT EP' mode, which is the next choice.",
+                             Qt.ItemDataRole.ToolTipRole)
+        self.alg.setItemData(2, "TYT EP: the stock TYT firmware's own 'Privacy: Enhanced' mode. Scrambling, not "
+                                "encryption: the key picks one fixed 49-bit mask for every frame, so anyone who "
+                                "recovers the mask hears every call. A channel using it descrambles all its calls.",
                              Qt.ItemDataRole.ToolTipRole)
         self.alg.setToolTip("AES-256: DMRA AES, TYT Universal AES-256.\n"
-                            "EP / RC4: MotoTRBO Enhanced Privacy = TYT Universal RC4 (not TYT EP).")
+                            "EP / RC4: MotoTRBO Enhanced Privacy = TYT Universal RC4.\n"
+                            "TYT EP: the stock TYT 'Enhanced' mode (scrambling, not encryption).")
         self.alg.currentIndexChanged.connect(self._alg_changed)
         form.addRow("Algorithm:", self.alg)
 
@@ -279,10 +285,16 @@ class KeysTab(QWidget):
     def _update_buttons(self):
         ready = not self.win.jobs.busy
         valid = keys.key_error(self.key_edit.text(), self.current_kind()) is None
+        tyt = self.current_kind() == keys.KIND_TYT_EP
         self.read_btn.setEnabled(ready)
         self.write_btn.setEnabled(ready and valid)
-        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn, self.gen_btn, self.reveal_key_btn):
+        for b in (self.verify_btn, self.tx_btn, self.tx_off_btn, self.gen_btn, self.reveal_key_btn):
             b.setEnabled(ready)
+        # A TYT EP call always announces 0xF0|slot: the key-ID style does not apply to it.
+        self.style_btn.setEnabled(ready and not tyt)
+        for b in self.style_group.buttons():
+            b.setEnabled(not tyt)
+            b.setToolTip("Not used by TYT EP: it always sends 0xF0|slot" if tyt else STYLE_TIPS[self.style_group.id(b)])
 
     def _show_result(self, lines, state):
         """Check rows green/red by their verdict; the last line (the conclusion) in the state's color."""
@@ -357,6 +369,8 @@ class KeysTab(QWidget):
             else:
                 vals = [str(slot), keys.KINDS.get(c.kind_flash, "?"), _check_text(c.kind_flash, c.check_flash),
                         _check_text(c.kind_ram, c.check_ram), keys.STYLE_LABELS.get(c.style, "?"), ""]
+                if c.kind_flash == keys.KIND_TYT_EP:
+                    vals[4] = "0xF_ (fixed)"      # TYT EP always announces 0xF0|slot
                 if c.kind_ram != c.kind_flash:
                     vals[1] += "  (in use: %s)" % keys.KINDS.get(c.kind_ram, "?")
             if self.tx_key == slot:
@@ -380,7 +394,7 @@ class KeysTab(QWidget):
         self.group.setTitle("Slot %d" % slot)
         c = self.slots.get(slot)
         if c is not None:
-            if c.kind_flash in (keys.KIND_AES, keys.KIND_EP):
+            if c.kind_flash in (keys.KIND_AES, keys.KIND_EP, keys.KIND_TYT_EP):
                 self.alg.setCurrentIndex(self.alg.findData(c.kind_flash))
             btn = self.style_group.button(c.style)
             if btn:
@@ -479,6 +493,8 @@ class KeysTab(QWidget):
 
     def write_key(self):
         slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
+        if kind == keys.KIND_TYT_EP:
+            style = None                 # TYT EP has no key-ID style
         err = keys.key_error(self.key_edit.text(), kind)
         if err:
             self._fail("Write", err)
@@ -539,6 +555,8 @@ class KeysTab(QWidget):
 
     def verify(self):
         slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
+        if kind == keys.KIND_TYT_EP:
+            style = None
         text = self.key_edit.text().strip()
         if text:
             err = keys.key_error(text, kind)

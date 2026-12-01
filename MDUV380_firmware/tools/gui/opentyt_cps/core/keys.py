@@ -13,9 +13,9 @@ from . import paths
 kt = paths.key_tool()
 skt = paths.stock_key_table()
 
-KIND_EMPTY, KIND_AES, KIND_EP = kt.KIND_EMPTY, kt.KIND_AES, kt.KIND_EP
+KIND_EMPTY, KIND_AES, KIND_EP, KIND_TYT_EP = kt.KIND_EMPTY, kt.KIND_AES, kt.KIND_EP, kt.KIND_TYT_EP
 KINDS = kt.KINDS
-KEY_HEX_LEN = {KIND_AES: 64, KIND_EP: 10}
+KEY_HEX_LEN = {KIND_AES: 64, KIND_EP: 10, KIND_TYT_EP: 32}
 SLOT_MIN, SLOT_MAX = kt.SLOT_MIN, kt.SLOT_MAX
 STYLE_AUTO, STYLE_PLAIN, STYLE_TYT = kt.STYLES["auto"], kt.STYLES["plain"], kt.STYLES["tyt"]
 STYLE_LABELS = {STYLE_AUTO: "Auto", STYLE_PLAIN: "Plain", STYLE_TYT: "0xF_"}
@@ -118,7 +118,7 @@ class KeyService:
         """Write and verify. Raises KeyFormatError before touching the radio when the input is bad."""
         key = kt.parse_key(clean_hex(key_text), kind)
         kt.check_slot(slot)
-        args = ["--key" if kind == KIND_AES else "--ep-key", mask_key(key_text), "--keyid", str(slot)]
+        args = [kt.KEY_FLAG[kind], mask_key(key_text), "--keyid", str(slot)]
         if style is not None:
             args += ["--style", STYLE_CLI[style]]
         self._cli(*args)

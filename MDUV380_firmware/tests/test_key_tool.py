@@ -39,4 +39,16 @@ c, o = run("refuse", "--keyid", "4", "--style", "plain");        expect("style c
 c, o = run("ok", "--show");                                        expect("--show lists 15 slots", c == 0 and o.count("slot") == 15, o)
 c, o = run("ok", "--tx-key", "3");                                 expect("TX key select ok", c == 0 and "TX key set to 3" in o and RADIO.tx_key == 3, o)
 c, o = run("refuse", "--tx-key", "3");                             expect("TX key refused -> exit 1", c == 1 and "refused the TX key" in o, o)
+c, o = run("ok", "--tyt-ep-key", "00112233445566778899AABBCCDDEEFF", "--keyid", "6"); expect("healthy TYT EP -> exit 0, VERIFIED", c == 0 and "VERIFIED" in o and "TYT EP" in o and RADIO.flash[6][0] == 3, o)
+c, o = run("refuse", "--tyt-ep-key", "11" * 16);                   expect("TYT EP refused -> exit 1", c == 1 and "nothing was stored" in o, o)
+c, o = run("wrongbytes", "--tyt-ep-key", "11" * 16);               expect("TYT EP wrong bytes -> MISMATCH", c == 1 and "MISMATCH" in o, o)
+RADIO.behaviour = "ok"; RADIO.reset(); RADIO.handle(bytes([0x43, 0x8F, 9]) + bytes(16))
+sys.argv = ["aes_key_tool.py", "--port", "X", "--show"]; buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    try: kt.main()
+    except SystemExit: pass
+expect("--show names a TYT EP slot", "slot  9  flash TYT EP" in buf.getvalue(), buf.getvalue())
+try: kt.parse_key("11" * 15, kt.KIND_TYT_EP); bad = None
+except kt.KeyFormatError as e: bad = str(e)
+expect("TYT EP length message", bad == "--tyt-ep-key must be 32 hex chars (16 bytes), got 15 bytes", bad)
 print("key tool: %s" % ("all passed" if not fails else "%d FAILED" % fails)); sys.exit(1 if fails else 0)
