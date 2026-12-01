@@ -83,7 +83,7 @@ class MainWindow(QMainWindow):
         self._poll = QTimer(self)
         self._poll.timeout.connect(self.poll_mode)
         self._poll.start(self.POLL_MS)
-        self.resize(1040, 760)
+        self.resize(1100, 860)
         self.bus.log("info", "%s %s ready. Key bytes are never written to this console or its log file." %
                      (APP_NAME, __version__))
 
@@ -335,7 +335,7 @@ class MainWindow(QMainWindow):
         self.mode = m
         text, state, tip = MODE_TEXT[m.mode]
         if self.simulated:
-            text = "Simulated: " + text.lower()
+            text = "Simulated: " + text
         for ind in (self.brand_mode, self.status_mode):
             ind.set_state(text, state, tip)
         self.port_note.setText(m.detail[:1].upper() + m.detail[1:] if m.detail else "")
