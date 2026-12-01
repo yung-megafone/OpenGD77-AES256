@@ -251,7 +251,7 @@ Slots** (section 8) to see what is there.
 | --- | --- | --- |
 | **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** this is OpenTYT's EP |
 | **TYT Universal RC4** (the stock TYT firmware's RC4 mode) | 40-bit (10 hex) | **Yes:** the same scheme as MotoTRBO EP; a stock TYT in Universal RC4 and an OpenTYT radio talk to each other |
-| **TYT EP** (the stock TYT firmware's own "Enhanced Privacy") | 32-bit | **No:** a different, TYT-specific scheme, not supported yet |
+| **TYT EP** (the stock TYT firmware's own "Enhanced Privacy") | 128-bit (32 hex) | **No:** a different, TYT-specific scheme, not supported yet |
 
 So to talk to a stock TYT radio with RC4, set it to **Universal RC4**, not TYT EP.
 
