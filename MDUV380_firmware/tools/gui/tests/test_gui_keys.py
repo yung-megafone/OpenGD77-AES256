@@ -168,3 +168,19 @@ def test_invalid_key_disables_write(qapp, win):
     t.key_edit.setText("abc")
     assert not t.write_btn.isEnabled()
     assert "3 of 10" in t.key_hint.text()
+
+
+def test_columns_resizable_and_remembered(qapp, win):
+    from PySide6.QtWidgets import QHeaderView
+    t = tab(win)
+    hh = t.table.horizontalHeader()
+    assert all(hh.sectionResizeMode(c) == QHeaderView.ResizeMode.Interactive for c in range(hh.count()))
+    assert not hh.stretchLastSection()
+    assert t.table.columnWidth(1) < 160                  # Algorithm starts at its content width
+    t.table.setColumnWidth(1, 222)
+    assert win.settings.value("keys/columns") is not None
+    again = KeysTab(win)                                 # a new tab restores the saved widths
+    assert again.table.columnWidth(1) == 222
+    again.reset_columns()
+    assert again.table.columnWidth(1) < 160
+    assert KeysTab(win).table.columnWidth(1) < 160         # and the reset sticks for the next start
