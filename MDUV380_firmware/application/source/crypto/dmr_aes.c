@@ -156,14 +156,22 @@ int dmr_pi_parse(const uint8_t *p, size_t len, dmr_pi_t *o) {
                  o->alg_id==DMR_EP_ALG_ID)) ? 1 : 0;   /* 0x21 = Enhanced Privacy (RC4) */
     return o->valid;
 }
-void dmr_pi_build(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t *o) {
+uint8_t dmr_wire_key_id(uint8_t alg_id, uint8_t key_id, uint8_t style) {
+    if (key_id < 1 || key_id > 15) return key_id;                 /* not a slot id: send as is */
+    if (style == DMR_KEYID_STYLE_PLAIN) return key_id;
+    if (style == DMR_KEYID_STYLE_TYT)   return (uint8_t)(0xF0u | key_id);
+    /* AUTO: AES-256 -> 0xF0|id (the TYT scheme); Enhanced Privacy -> the plain id (a Motorola PI header
+     * reads "21 10 03 <MI4> ..."). */
+    return (alg_id != DMR_EP_ALG_ID) ? (uint8_t)(0xF0u | key_id) : key_id;
+}
+void dmr_pi_build_style(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t style, uint8_t *o) {
     o[0]=alg_id; o[1]=DMR_MFID_DMRA;
-    /* The TYT AES scheme sends slots 1..15 as 0xF0|id. Motorola Enhanced Privacy (alg 0x21) sends
-     * the plain key id (a PI header seen from a Motorola reads "21 10 03 <MI4> ..."). */
-    o[2]=(alg_id != DMR_EP_ALG_ID && key_id >= 1 && key_id <= 15)
-        ? (uint8_t)(0xF0u | key_id) : key_id;
+    o[2]=dmr_wire_key_id(alg_id, key_id, style);
     o[3]=(uint8_t)(mi>>24); o[4]=(uint8_t)(mi>>16);
     o[5]=(uint8_t)(mi>>8);  o[6]=(uint8_t)(mi>>0);
+}
+void dmr_pi_build(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t *o) {
+    dmr_pi_build_style(alg_id, key_id, mi, DMR_KEYID_STYLE_AUTO, o);
 }
 
 /* ===== stream lifecycle ================================================= */
@@ -580,6 +588,10 @@ int dmr_aes_sms_decrypt(uint8_t key_id, uint8_t *pdu, int pdu_len, char *out, in
 
 /* Pointer to the 32-byte key for a loaded slot, or NULL. For the SMS TX builder
  * (ECB-encrypt); keep the pointer's lifetime short and never copy key bytes off-device. */
+const uint8_t *dmr_aes_key_ptr_ep(uint8_t key_id) {
+    if (key_id >= DMR_AES_MAX_KEYS || !s_haveEp[key_id]) return 0;
+    return s_epKeys[key_id];
+}
 const uint8_t *dmr_aes_key_ptr(uint8_t key_id) {
     if (key_id >= DMR_AES_MAX_KEYS || !s_have[key_id]) return 0;
     return s_keys[key_id];
