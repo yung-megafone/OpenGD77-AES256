@@ -6,7 +6,7 @@ Key text lives only in the masked field and is cleared after a verified write; t
 command with the key replaced by its length, and the radio's 16-bit check values.
 """
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -70,8 +70,19 @@ class KeysTab(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)   # every column can be dragged wider/narrower
+        hh.setStretchLastSection(False)                                # spare width stays blank, after the last column
+        hh.setMinimumSectionSize(32)
+        self._default_widths()
+        saved = self.win.settings.value("keys/columns")
+        if saved:
+            hh.restoreState(saved)
+        self._resetting = False
+        hh.sectionResized.connect(self._save_columns)
+        hh.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        reset = QAction("Reset Column Widths", hh)
+        reset.triggered.connect(self.reset_columns)
+        hh.addAction(reset)
         self.table.itemSelectionChanged.connect(self._slot_selected)
         ll.addWidget(self.table, 1)
         note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
@@ -173,7 +184,10 @@ class KeysTab(QWidget):
         rlay.addWidget(self.result, 1)
         rl.addWidget(res, 1)
         split.addWidget(right)
-        split.setSizes([560, 420])
+        self.split = split
+        split.setStretchFactor(0, 0)                                    # a wider window widens the slot panel
+        split.setStretchFactor(1, 1)
+        self._sized = False
 
         self._fill_table()
         self.table.selectRow(0)
@@ -249,6 +263,39 @@ class KeysTab(QWidget):
             return None
 
     # -- table -------------------------------------------------------------------------------------
+    def _default_widths(self):
+        """Each column as wide as its header or its widest usual value, whichever is wider."""
+        fm = self.table.fontMetrics()
+        samples = [["15"], ["AES-256", "EP (RC4)", "not read"], ["ffff", "----"], ["ffff", "----"],
+                   [keys.STYLE_LABELS[s] for s in keys.STYLE_LABELS], ["\u25cf"]]
+        for col, values in enumerate(samples):
+            w = max(fm.horizontalAdvance(t) for t in values + [COLUMNS[col]])
+            self.table.setColumnWidth(col, w + 24)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not self._sized:                                             # sizes only mean something once laid out
+            self._sized = True
+            tw = self._table_width()
+            self.split.setSizes([tw, max(self.split.width() - tw, 300)])
+
+    def _table_width(self):
+        t = self.table
+        cols = sum(t.columnWidth(c) for c in range(t.columnCount()))
+        return cols + 2 * t.frameWidth() + t.verticalScrollBar().sizeHint().width() + 2
+
+    def _save_columns(self, *_):
+        if not self._resetting:
+            self.win.settings.setValue("keys/columns", self.table.horizontalHeader().saveState())
+
+    def reset_columns(self):
+        self._resetting = True
+        try:
+            self._default_widths()
+        finally:
+            self._resetting = False
+        self.win.settings.remove("keys/columns")
+
     def _fill_table(self):
         p = theme.PALETTE
         for row in range(keys.SLOT_MAX):
