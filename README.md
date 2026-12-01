@@ -2,7 +2,8 @@
 
 A fork of [OpenGD77](https://opengd77.com) for the **TYT MD-UV390 Plus (10 W)** that adds encrypted DMR voice
 compatible with TYT's own radios: **DMRA AES-256**, interoperable with the stock TYT "Universal" AES-256
-firmware, and **Motorola Enhanced Privacy (RC4)**. Stock OpenGD77 has no encryption; this is a
+firmware, and **Enhanced Privacy (RC4)**, the MotoTRBO scheme that stock TYT radios call Universal RC4.
+Stock OpenGD77 has no encryption; this is a
 reverse-engineering and interoperability project, not an upstream feature.
 
 It is built on the official OpenGD77 source release **R20260131** for the 10 W Plus target
@@ -35,7 +36,8 @@ python3 MDUV380_firmware/tools/aes_key_tool.py --key <64 hex> --keyid 1 --tx-key
 or do both from the app: `python3 MDUV380_firmware/tools/gui/run_gui.py`.
 
 DMR needs the AMBE+2 vocoder, which no OpenGD77 source or build contains: the firmware loader merges it at
-flash time from TYT's **MD-9600 V5** firmware, which you supply. **Do not flash this firmware to a 5 W radio.**
+flash time from TYT's **MD-9600 V5** firmware, which you supply. **Flash it only to a radio with the red "Plus"
+sticker** on its battery side: 5 W and older 10 W MD-UV380/390 radios take OpenGD77's standard build.
 
 ## What it adds
 
@@ -43,7 +45,9 @@ flash time from TYT's **MD-9600 V5** firmware, which you supply. **Do not flash 
   "Universal" mode): AES-256 in OFB mode over the 49-bit AMBE voice parameters, with a 32-bit message
   indicator carried in the PI header and in-band (late entry), and the call announced in the voice LC and the
   late-entry single block.
-- **Motorola Enhanced Privacy (RC4, 40-bit keys)** voice, transmit and receive.
+- **Enhanced Privacy (RC4, 40-bit keys)** voice, transmit and receive: MotoTRBO EP, which is the same scheme
+  as the stock TYT firmware's **Universal RC4** (the two interoperate). TYT's own "TYT EP" mode is a different,
+  32-bit scheme and is not supported yet.
 - **15 key slots** in the stock TYT key table: keys survive reboots, firmware flashes and a swap back to stock
   firmware. Load them over USB with verification (`aes_key_tool.py` or the app), or on the radio.
 - **Per-channel keys:** each channel transmits with its own key, the global TX key, or in clear.

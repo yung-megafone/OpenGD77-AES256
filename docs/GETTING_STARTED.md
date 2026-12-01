@@ -36,16 +36,23 @@ Two ways to do each step are shown:
 ## 1. What you need
 
 - **A TYT MD-UV390 Plus, 10 W model.** This firmware is built for that radio only (the OpenGD77
-  `MDUV380_10W_PLUS_FW` target). The 10 W Plus has its screen, backlight and power-amplifier control
-  signals wired differently from the 5 W radios. **Do not flash it to a 5 W radio.** If you are not sure
-  which model you have, stop here and find out.
-- **The radio's USB programming cable.**
-- **A computer.** Linux is what this guide and the tools are tested on. Windows works for loading keys;
-  building and flashing on Windows is covered in [section 2](#windows).
+  `MDUV380_10W_PLUS_FW` target). The Plus has its screen, backlight and power-amplifier control signals wired
+  differently from other MD-UV380/390 radios. **Do not flash it to a radio that is not a Plus**, whether 5 W or
+  an older 10 W model: those take OpenGD77's standard MD-UV380 build.
+
+  **How to tell:** the Plus has a red **"Plus"** sticker on the battery side of the radio. The firmware cannot
+  check this for you: the model is chosen when the firmware is built, not detected on the radio, so OpenTYT's
+  Firmware info screen says "Plus 10W" on any radio it is flashed to. If there is no Plus sticker, or you are
+  not sure, stop here and find out.
+- **The TYT two-prong USB programming cable** (for example Amazon ASIN B086YQ87BP). It plugs into the
+  accessory jack on the side of the radio.
+- **A computer** running Linux or Windows. Both work once the software below is installed; building and
+  flashing on Windows is covered in [section 2](#windows). TYT's own programs (its CPS and firmware updater)
+  are Windows programs and may not work properly on Linux.
 - **The MD-9600 V5 firmware file** from TYT, `MD9600-CSV(2571V5)-V26.45.bin`, used as the codec donor
   ([section 3](#3-get-and-check-the-codec-donor)). You have to get this yourself.
-- **For calls:** a second radio with the same keys, either another OpenTYT radio or a stock TYT MD-UV390 in
-  its "Universal" AES-256 mode.
+- **For calls:** a second radio with the same keys: another OpenTYT radio, or a stock TYT MD-UV390 using its
+  **Universal AES-256** or **Universal RC4** mode (see [which "EP" is which](#which-ep-is-which)).
 
 ## 2. Install the software
 
@@ -225,7 +232,7 @@ Slots** (section 8) to see what is there.
 ### How keys work here
 
 - The radio has **15 key slots**. Each holds one key: **AES-256** (32 bytes, written as 64 hex characters)
-  or **Enhanced Privacy** (Motorola's RC4 "EP", 5 bytes, 10 hex characters).
+  or **Enhanced Privacy** (RC4 with a 40-bit key: 5 bytes, 10 hex characters; see the note below).
 - **A call names its key by slot number,** and the receiving radio decrypts with the key in that slot. So
   **a shared key must sit in the same slot on every radio**: a key in slot 2 here and slot 5 there will not
   work, even though it is the same key.
@@ -235,6 +242,18 @@ Slots** (section 8) to see what is there.
     EP keys send the plain slot number. Use Auto with stock TYT radios.
   - **Plain:** the bare slot number 1..15. Try it if radios from other makers do not decrypt you.
   - **0xF_:** `0xF0` plus the slot number, for EP keys as well.
+
+### Which "EP" is which
+
+"Enhanced Privacy" means two different things on these radios, and only one of them is supported:
+
+| Name | Key | OpenTYT |
+| --- | --- | --- |
+| **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** this is OpenTYT's EP |
+| **TYT Universal RC4** (the stock TYT firmware's RC4 mode) | 40-bit (10 hex) | **Yes:** the same scheme as MotoTRBO EP; a stock TYT in Universal RC4 and an OpenTYT radio talk to each other |
+| **TYT EP** (the stock TYT firmware's own "Enhanced Privacy") | 32-bit | **No:** a different, TYT-specific scheme, not supported yet |
+
+So to talk to a stock TYT radio with RC4, set it to **Universal RC4**, not TYT EP.
 
 ### In the app
 
@@ -342,8 +361,23 @@ Things to know:
 - **Keys and the codeplug survive a firmware flash**: they are in the separate flash chip. Press **Read All
   Slots** afterwards to confirm.
 - **Going back to stock TYT firmware:** this loader refuses to flash TYT's own firmware files, so use TYT's
-  update software. Because OpenTYT uses the stock key table, AES-256 keys loaded here stay in place for the
-  stock firmware. EP slots are stored in a format only OpenTYT reads.
+  firmware updater (a Windows program), with the radio in DFU mode as in section 5. See
+  [Stock TYT firmware and tools](#stock-tyt-firmware-and-tools) below. Because OpenTYT uses the stock key
+  table, AES-256 keys loaded here stay in place for the stock firmware. EP slots are stored in a format only
+  OpenTYT reads.
+
+### Stock TYT firmware and tools
+
+- **TYT's firmware:** TYT publishes the MD-UV380/390 firmware as a zip,
+  <https://www.tyt888.com/uploads/file/20260318/20260318113300_1985.zip>. The files for the Plus models are
+  labelled as such; use only those on a Plus.
+- **The updater and other binaries** (firmware versions and TYT's tools) are collected in
+  <https://github.com/yung-megafone/TYT_MD-UV3X0_fw>.
+- **If a stock firmware version misbehaves** (a black screen, for example), try another version. On one
+  radio, only version D219.74 worked properly; it is not known whether that is a firmware problem or that
+  radio's.
+- **TYT's CPS and updater** are Windows programs and may have compatibility problems on Linux: use them on
+  Windows.
 
 ## 12. Security notes
 

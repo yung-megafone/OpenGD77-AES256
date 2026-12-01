@@ -10,7 +10,10 @@ from the command line / CI, without STM32CubeIDE.
 
 This release includes the 10W Plus hardware fixes: the screen/backlight and PA control signals are transposed
 vs the 5W radios, and newer production batches have low-brightness LCDs - all handled by the 10W_PLUS target.
-**Do NOT flash a 5W build to a 10W radio.**
+**Flash this build only to an MD-UV390 Plus** (red "Plus" sticker on the battery side): 5W and older 10W
+MD-UV380/390 radios take OpenGD77's standard MD-UV380 build, whose "Force 10W radio" option covers the older 10W
+radios. The variant is fixed at build time (`PLATFORM_VARIANT_UV380_PLUS_10W`); the firmware does not detect the
+hardware, so its Firmware info screen says "Plus 10W" on any radio.
 
 ## Contents
 
@@ -204,6 +207,12 @@ value: the stock firmware's EP type is not known yet), the key-ID style at byte 
 the TX flag at byte 70 (`0xA5`). A key is wrapped by reversing it and AES-256-ECB-encrypting its two halves under
 two fixed constants. Because it is the stock table, keys survive a swap between this firmware and stock TYT
 firmware, and tools that read the whole SPI flash (CHIRP) carry them.
+
+**Enhanced Privacy naming.** This firmware's EP is MotoTRBO Enhanced Privacy (RC4, 40-bit key), the same scheme
+the stock TYT firmware calls **Universal RC4**; a stock TYT in Universal RC4 interoperates with it. The stock
+firmware's own **TYT EP** mode is a different scheme with a 32-bit key and is not implemented. The `0x21` key-table
+type for EP slots is this fork's value; the type stock firmware writes for a Universal RC4 key has not been read
+from a radio yet.
 
 **A key's slot number is its key ID on the air.** The PI header and late-entry block carry the slot number, and the
 receiver loads that slot (`ctx_load_key`), accepting the plain and the `0xF_` form. A shared key must be in the same
