@@ -130,25 +130,28 @@ def test_runner_progress_is_overall_and_kept_out_of_the_log(tmp_path):
         "    print('')\n"
         "print('done', file=sys.stderr)\n"
         "sys.exit(3)\n")
-    lines, pcts = [], []
+    lines, seen = [], []
     r = firmware.Runner([sys.executable, str(script)], str(tmp_path), firmware.environment(),
-                        lambda k, t: lines.append((k, t)), pcts.append, total_bytes=lambda: 16384 + 65536)
+                        lambda k, t: lines.append((k, t)), lambda *a: seen.append(a), total_bytes=lambda: 16384 + 65536)
     assert r.run() == 3
     texts = [t for k, t in lines if k == "out"]
     assert texts == [" *** Flashing a MD-UV380:", " ***   > 0x0800c000    16384 bytes written",
                      " ***   > 0x08010000    65536 bytes written", "done"]
-    assert pcts == sorted(pcts)                     # never jumps back at a new block
-    assert pcts[-1] == 100 and pcts[25] == 20       # the first block is a fifth of the image
+    overall = [o for o, b, a in seen]
+    assert overall == sorted(overall)               # the whole-flash bar never jumps back at a new block
+    assert overall[-1] == 100 and overall[25] == 20  # the first block is a fifth of the image
+    assert seen[25][1:] == (100, 0x0800c000)        # the block bar: first block done...
+    assert seen[26][1:] == (0, 0x08010000)          # ...then the next block starts at 0
     assert lines[0][0] == "cmd"
 
 
 def test_runner_progress_without_a_total_follows_the_block(tmp_path):
     script = tmp_path / "p.py"
     script.write_text("print('\\r0x0800c000   16384 [=====      ]  40% ', end='')\nprint('')\n")
-    pcts = []
+    seen = []
     firmware.Runner([sys.executable, str(script)], str(tmp_path), firmware.environment(),
-                    lambda k, t: None, pcts.append).run()
-    assert pcts == [40]
+                    lambda k, t: None, lambda *a: seen.append(a)).run()
+    assert seen == [(-1, 40, 0x0800c000)]          # no total: only the block bar
 
 
 def test_runner_cancel(tmp_path):
