@@ -20,6 +20,7 @@ run test_dmr_aes      -Iapplication/include -Iapplication/include/crypto tests/t
 run test_dmr_ep       -Iapplication/include -Iapplication/include/crypto tests/test_dmr_ep.c $CRYPTO
 run test_emb_sb       -Iapplication/include -Iapplication/include/crypto tests/test_emb_sb.c $CRYPTO
 run test_le_mi        -Iapplication/include -Iapplication/include/crypto tests/test_le_mi.c $CRYPTO
+run test_key_check    -Itests/stubs -Iapplication/include tests/test_key_check.c $HOOK $CRYPTO
 run test_ep_rx        -Itests/stubs -Iapplication/include tests/test_ep_rx.c $HOOK $CRYPTO
 run test_ep_tx        -Itests/stubs -Iapplication/include tests/test_ep_tx.c $HOOK $CRYPTO
 run test_rx_bootstrap -Itests/stubs -Iapplication/include tests/test_rx_bootstrap.c $HOOK $CRYPTO

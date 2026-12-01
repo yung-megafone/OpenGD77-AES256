@@ -47,6 +47,13 @@
  * fork reads it back, so any unused value works; change it here if/when stock's is known. The
  * 5-byte key sits in bytes 0..4 of the 32-byte key field (rest zero) and is wrapped like AES. */
 #define STOCK_KEY_TYPE_EP_RC4  0x21
+/* Per-key wire key-ID style lives in the entry's trailing pad, beside its key (the key table is proven
+ * writable; the OpenGD77 custom-data block is size-locked and space-limited). Two bytes: a marker and the
+ * style. Anything else there (a stock-programmed entry leaves zeros / 0xFF) reads as AUTO. */
+#define STOCK_KEY_STYLE_OFF    68
+#define STOCK_KEY_STYLE_MARK   0x5A
+#define STOCK_KEY_TX_OFF       70      /* 0xA5 here = this slot is the selected TX key */
+#define STOCK_KEY_TX_FLAG      0xA5
 #define STOCK_KEY_MIN_ID       1
 #define STOCK_KEY_MAX_ID       15          /* fork menu exposes keyId 1..15 */
 #define stockKeyEntryAddr(id)  (STOCK_KEY_TABLE_BASE + STOCK_KEY_ENTRY_LEN * (uint32_t)(id))
@@ -98,6 +105,8 @@ static int           s_rxLcPrivacy DMR_AES_CCM;   /* ...and its service options 
  * buffer instead of three per-function statics keeps CCM usage down. */
 static uint8_t       s_aesBlk[AESK_BLOCK_LEN] DMR_AES_CCM;
 static uint32_t      s_txPiMi DMR_AES_CCM;   /* MI to advertise in the PI header (the call's initial MI) */
+static uint8_t       s_keyStyle[16] DMR_AES_CCM;  /* per-slot wire key-ID style, read from the AESK block at load */
+static uint8_t       s_txStyle DMR_AES_CCM;       /* style of the key the current TX call uses */
 static uint8_t       s_txKeyId DMR_AES_CCM;  /* selected TX key (AESK header byte 5); 0 = enc TX off */
 static uint32_t      s_txFrameCnt DMR_AES_CCM; /* free-running encoded voice frame index (encode==transmit order) */
 static int           s_txIvReady DMR_AES_CCM;  /* 0 = generate IV from s_tx.mi on the next encoded frame */
@@ -367,11 +376,16 @@ static void stockDefaultName(uint8_t keyId, uint8_t *name32)
 #define KEYKIND_NONE 0
 #define KEYKIND_AES  1
 #define KEYKIND_EP   2
+static uint8_t s_readTx DMR_AES_CCM;      /* TX flag found by the last stockKeyRead */
+static uint8_t s_readStyle DMR_AES_CCM;   /* style found by the last stockKeyRead */
 static int stockKeyRead(uint8_t keyId, uint8_t *keyOut)
 {
     uint8_t *e = s_aesBlk;
     int kind;
     if (!SPI_Flash_read(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN)) { return KEYKIND_NONE; }
+    s_readTx = (e[STOCK_KEY_TX_OFF] == STOCK_KEY_TX_FLAG);
+    s_readStyle = (e[STOCK_KEY_STYLE_OFF] == STOCK_KEY_STYLE_MARK && e[STOCK_KEY_STYLE_OFF + 1] <= DMR_KEYID_STYLE_TYT)
+                      ? e[STOCK_KEY_STYLE_OFF + 1] : (uint8_t)DMR_KEYID_STYLE_AUTO;
     if ((e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256) ||
         (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256B)) { kind = KEYKIND_AES; }
     else if (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_EP_RC4) { kind = KEYKIND_EP; }
@@ -393,7 +407,10 @@ static int stockKeyWrite(uint8_t keyId, const uint8_t *key32, uint8_t type)
                 (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_EP_RC4)) &&
                (e[STOCK_KEY_NAME_OFF] != 0x00) && (e[STOCK_KEY_NAME_OFF] != 0xFF);
     memcpy(name, e + STOCK_KEY_NAME_OFF, 32);
+    uint8_t styleMark = e[STOCK_KEY_STYLE_OFF], styleVal = e[STOCK_KEY_STYLE_OFF + 1], txFlag = e[STOCK_KEY_TX_OFF];   /* a key change keeps its style */
     memset(e, 0, STOCK_KEY_ENTRY_LEN);
+    if (styleMark == STOCK_KEY_STYLE_MARK) { e[STOCK_KEY_STYLE_OFF] = styleMark; e[STOCK_KEY_STYLE_OFF + 1] = styleVal; }
+    if (txFlag == STOCK_KEY_TX_FLAG) { e[STOCK_KEY_TX_OFF] = txFlag; }   /* a key change keeps its TX selection */
     e[STOCK_KEY_TYPE_OFF] = type;
     if (haveName) { memcpy(e + STOCK_KEY_NAME_OFF, name, 32); }
     else          { stockDefaultName(keyId, e + STOCK_KEY_NAME_OFF); }
@@ -424,19 +441,24 @@ void dmrAesLoadKeys(void)
     s_keysLoaded = 1;
     dmr_aes_clear_keys();
     s_txKeyId = 0;
+    memset(s_keyStyle, 0, sizeof s_keyStyle);
     /* TX-key selector (fork-only; no stock equivalent). Read it before the loop below
      * reuses s_aesBlk. Absent block -> selector stays 0 (encrypted TX disabled). */
     if (codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS, s_aesBlk, AESK_BLOCK_LEN) &&
         (memcmp(s_aesBlk, "AESK", 4) == 0))
     {
-        s_txKeyId = s_aesBlk[5];
+        s_txKeyId = s_aesBlk[5];   /* legacy location; a TX flag in the key table overrides it below */
     }
+    uint8_t flaggedTx = 0;
     for (uint8_t id = STOCK_KEY_MIN_ID; id <= STOCK_KEY_MAX_ID; id++)
     {
         int kind = stockKeyRead(id, key);
+        s_keyStyle[id] = s_readStyle;   /* set by stockKeyRead from the entry's pad */
+        if (s_readTx) { flaggedTx = id; }
         if (kind == KEYKIND_AES)     { dmr_aes_set_key(id, key); }
         else if (kind == KEYKIND_EP) { dmr_aes_set_key_ep(id, key); }   /* key[0..4] */
     }
+    if (flaggedTx) { s_txKeyId = flaggedTx; }
 }
 
 uint8_t dmrAesTxKeyId(void)
@@ -446,15 +468,33 @@ uint8_t dmrAesTxKeyId(void)
     return s_txKeyId;
 }
 
+/* Set or clear the TX flag in one slot's key-table entry (read-modify-write; no write if unchanged). */
+static int stockTxFlagWrite(uint8_t keyId, int on)
+{
+    uint8_t *e = s_aesBlk;
+    if (!SPI_Flash_read(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN)) { return 0; }
+    uint8_t want = on ? STOCK_KEY_TX_FLAG : 0;
+    if (e[STOCK_KEY_TX_OFF] == want) { return 1; }
+    e[STOCK_KEY_TX_OFF] = want;
+    return SPI_Flash_write(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN) ? 1 : 0;
+}
+
+/* Select the TX key (0 = encrypted TX off): flag in the chosen slot, cleared everywhere else. */
 int dmrAesSetTxKeyId(uint8_t keyId)
 {
-    uint8_t *blk = s_aesBlk;
-    if (!codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS, blk, AESK_BLOCK_LEN) || memcmp(blk, "AESK", 4) != 0)
+    int ok = 1;
+    if (keyId > STOCK_KEY_MAX_ID) { return 0; }
+    for (uint8_t id = STOCK_KEY_MIN_ID; id <= STOCK_KEY_MAX_ID; id++)
     {
-        memset(blk, 0, AESK_BLOCK_LEN); memcpy(blk, "AESK", 4); blk[4] = 1;
+        if (id != keyId) { ok &= stockTxFlagWrite(id, 0); }
     }
-    blk[5] = keyId;
-    int ok = codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS, blk, AESK_BLOCK_LEN) ? 1 : 0;
+    if (keyId) { ok &= stockTxFlagWrite(keyId, 1); }
+    /* retire the legacy selector so it cannot resurrect an old choice when the flag is cleared */
+    if (!keyId && codeplugGetOpenGD77CustomDataBounded(CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS, s_aesBlk, AESK_BLOCK_LEN) && memcmp(s_aesBlk, "AESK", 4) == 0 && s_aesBlk[5])
+    {
+        s_aesBlk[5] = 0;
+        codeplugSetOpenGD77CustomData(CODEPLUG_CUSTOM_DATA_TYPE_AES_KEYS, s_aesBlk, AESK_BLOCK_LEN);
+    }
     dmrAesLoadKeys();
     return ok;
 }
@@ -504,16 +544,88 @@ int dmrAesEnsureCustomDataRegion(void)
 /* Clear the stored key for keyId by writing the stock "unset slot" marker (type
  * AES-256, default name, wrapped BLANK key), so a stock radio sees a normal empty
  * slot. Returns 1 on success (incl. nothing to do). */
+/* Write one slot's style into its key-table entry (read-modify-write of the 100-byte entry). */
+static int stockStyleWrite(uint8_t keyId, uint8_t style)
+{
+    uint8_t *e = s_aesBlk;
+    if (!SPI_Flash_read(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN)) { return 0; }
+    uint8_t cur = (e[STOCK_KEY_STYLE_OFF] == STOCK_KEY_STYLE_MARK) ? e[STOCK_KEY_STYLE_OFF + 1] : (uint8_t)DMR_KEYID_STYLE_AUTO;
+    if (cur == style) { return 1; }   /* already stored: no flash write */
+    e[STOCK_KEY_STYLE_OFF] = STOCK_KEY_STYLE_MARK;
+    e[STOCK_KEY_STYLE_OFF + 1] = style;
+    return SPI_Flash_write(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN) ? 1 : 0;
+}
+
+uint8_t dmrAesKeyStyle(uint8_t keyId)
+{
+    return (keyId < 16) ? s_keyStyle[keyId] : DMR_KEYID_STYLE_AUTO;
+}
+
+int dmrAesSetKeyStyle(uint8_t keyId, uint8_t style)
+{
+    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID) || (style > DMR_KEYID_STYLE_TYT)) { return 0; }
+    int ok = stockStyleWrite(keyId, style);
+    dmrAesLoadKeys();
+    return ok;
+}
+
 int dmrAesClearKey(uint8_t keyId)
 {
     if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 1; }
     int ok = stockKeyWrite(keyId, s_stockBlankKey, STOCK_KEY_TYPE_AES256);
+    stockStyleWrite(keyId, DMR_KEYID_STYLE_AUTO);   /* an emptied slot forgets its style */
     dmrAesLoadKeys();
     return ok;
 }
 
 /* Bitmask of stored key ids (bit k set => keyId k has a key), for the menu's
  * set/empty display. Never returns key material. keyId 0 is the "off" sentinel. */
+#if DMR_KEY_VIEW
+int dmrAesViewKey(uint8_t keyId, uint8_t key[DMR_AES_KEY_BYTES])
+{
+    memset(key, 0, DMR_AES_KEY_BYTES);
+    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 0; }
+    return stockKeyRead(keyId, key);
+}
+#endif
+
+/* CRC-32 (reflected, poly 0xEDB88320), bitwise: small, and only the key check command uses it. */
+static uint16_t keyCheck16(const uint8_t *p, size_t n)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++)
+    {
+        crc ^= p[i];
+        for (int b = 0; b < 8; b++) { crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(crc & 1u))); }
+    }
+    return (uint16_t)((~crc) & 0xFFFFu);
+}
+
+void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7])
+{
+    uint8_t key[DMR_AES_KEY_BYTES];
+    memset(out, 0, 7);
+    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return; }
+    /* what the flash table holds (this is what survives a reboot) */
+    int kind = stockKeyRead(keyId, key);
+    if (kind != KEYKIND_NONE)
+    {
+        uint16_t c = keyCheck16(key, (kind == KEYKIND_EP) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
+        out[0] = (uint8_t)kind; out[1] = (uint8_t)(c >> 8); out[2] = (uint8_t)c;
+    }
+    memset(key, 0, sizeof key);
+    /* what the radio would use right now (RAM) */
+    const uint8_t *p = dmr_aes_key_ptr(keyId);
+    if (p) { out[3] = KEYKIND_AES; }
+    else if ((p = dmr_aes_key_ptr_ep(keyId)) != NULL) { out[3] = KEYKIND_EP; }
+    if (p)
+    {
+        uint16_t c = keyCheck16(p, (out[3] == KEYKIND_EP) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
+        out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
+    }
+    out[6] = dmrAesKeyStyle(keyId);
+}
+
 uint16_t dmrAesGetKeyMask(void)
 {
     uint8_t  key[DMR_AES_KEY_BYTES];
@@ -835,6 +947,7 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
      * slot sends Motorola EP (RC4). An empty slot yields alg 0 -> clear TX, as before. */
     uint8_t alg = (keyId != 0) ? dmr_aes_slot_alg(keyId) : 0;
     s_txActive = (alg != 0) && (dmr_aes_tx_init(&s_tx, alg, keyId, miSeed) == 0); /* sets s_tx.mi = miSeed */
+    s_txStyle = dmrAesKeyStyle(keyId);   /* RAM copy: this runs in the ISR */
     memset(s_txEpKs, 0, sizeof s_txEpKs);
     s_txOff = 0;
     s_txPiMi = miSeed;     /* the call's CONSTANT initial MI: advertised for late entry, advanced by RX */
@@ -845,7 +958,7 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
 int dmrAesTxBuildPI(uint8_t *piOut7)   /* build PI header LC to emit at call start / late entry */
 {
     if (!s_txActive) { return 0; }
-    dmr_pi_build(s_tx.alg_id, s_tx.key_id, s_txPiMi, piOut7);   /* AES: 0xF0|id key; EP: plain key id */
+    dmr_pi_build_style(s_tx.alg_id, s_tx.key_id, s_txPiMi, s_txStyle, piOut7);   /* AUTO: AES 0xF0|id, EP plain */
     return 7;
 }
 /* Encrypt one encoded voice frame's 49 AMBE params in place, during codecEncodeBlock
@@ -949,8 +1062,7 @@ int dmrAesTxEmbSb(uint8_t out4[4])
 {
     if (!s_txActive) { return 0; }
     /* Alg field = low 3 bits of the alg id (AES-256 0x25 -> 5, EP 0x21 -> 1); EP carries the plain key id. */
-    uint8_t wireKeyId = (s_tx.alg_id != DMR_EP_ALG_ID && s_tx.key_id >= 1 && s_tx.key_id <= 15)
-        ? (uint8_t)(0xF0u | s_tx.key_id) : s_tx.key_id;
+    uint8_t wireKeyId = dmr_wire_key_id(s_tx.alg_id, s_tx.key_id, s_txStyle);   /* same rule as the PI header */
     dmr_emb_sb_build(wireKeyId, (uint8_t)(s_tx.alg_id & 0x07), out4);
     return 1;
 }
