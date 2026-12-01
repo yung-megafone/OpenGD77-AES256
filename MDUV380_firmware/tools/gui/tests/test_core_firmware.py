@@ -118,25 +118,37 @@ def test_flash_sh_build_only_parses():
     assert '"--build-only"' in src
 
 
-def test_runner_streams_lines_and_progress(tmp_path):
+def test_runner_progress_is_overall_and_kept_out_of_the_log(tmp_path):
+    """Two blocks, as the loader draws them: 16384 then 65536 bytes, each redrawn 0..100% with \\r."""
     script = tmp_path / "p.py"
     script.write_text(
         "import sys\n"
-        "print('start')\n"
-        "for i in range(0, 101, 4):\n"
-        "    print('\\r0x08000000  1000 [%s] %3d%% ' % ('=' * (i // 4), i), end='')\n"
-        "print('')\n"
+        "print(' *** Flashing a MD-UV380:')\n"
+        "for addr, size in ((0x0800c000, 16384), (0x08010000, 65536)):\n"
+        "    for i in range(0, 101, 4):\n"
+        "        print('\\r ***   > 0x%08x %7d [%-25s] %3d%% ' % (addr, size, '=' * (i // 4), i), end='')\n"
+        "    print('')\n"
         "print('done', file=sys.stderr)\n"
         "sys.exit(3)\n")
     lines, pcts = [], []
     r = firmware.Runner([sys.executable, str(script)], str(tmp_path), firmware.environment(),
-                        lambda k, t: lines.append((k, t)), pcts.append)
+                        lambda k, t: lines.append((k, t)), pcts.append, total_bytes=lambda: 16384 + 65536)
     assert r.run() == 3
     texts = [t for k, t in lines if k == "out"]
-    assert texts[0] == "start" and texts[-1] == "done"
-    assert pcts[-1] == 100 and len(pcts) == 26
-    assert len([t for t in texts if "%" in t]) <= 12        # progress redraws are thinned in the log
+    assert texts == [" *** Flashing a MD-UV380:", " ***   > 0x0800c000    16384 bytes written",
+                     " ***   > 0x08010000    65536 bytes written", "done"]
+    assert pcts == sorted(pcts)                     # never jumps back at a new block
+    assert pcts[-1] == 100 and pcts[25] == 20       # the first block is a fifth of the image
     assert lines[0][0] == "cmd"
+
+
+def test_runner_progress_without_a_total_follows_the_block(tmp_path):
+    script = tmp_path / "p.py"
+    script.write_text("print('\\r0x0800c000   16384 [=====      ]  40% ', end='')\nprint('')\n")
+    pcts = []
+    firmware.Runner([sys.executable, str(script)], str(tmp_path), firmware.environment(),
+                    lambda k, t: None, pcts.append).run()
+    assert pcts == [40]
 
 
 def test_runner_cancel(tmp_path):

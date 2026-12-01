@@ -19,7 +19,8 @@ from collections import namedtuple
 from . import paths
 
 DEFAULT_PROFILES = ["release", "full", "dev-sweep", "dev-prof", "dev-aes", "dev-gps", "dev-prov"]
-PROGRESS = re.compile(r"\[[= ]*\]\s*(\d{1,3})%\s*$")   # the loader's cli_progress bar
+# The loader's cli_progress bar, redrawn with \r per block: "<prefix>0x0800c000   16384 [=====    ]  37% "
+PROGRESS = re.compile(r"^(?P<prefix>.*?)0x(?P<addr>[0-9a-fA-F]{8})\s+(?P<size>\d+)\s+\[[= ]*\]\s*(?P<pct>\d{1,3})%\s*$")
 
 Missing = namedtuple("Missing", "what why")
 
@@ -74,12 +75,17 @@ def profiles(env=None):
 class Runner:
     """Run one command, streaming its output line by line. Call cancel() from any thread."""
 
-    def __init__(self, argv, cwd, env, on_line, on_progress=None):
+    def __init__(self, argv, cwd, env, on_line, on_progress=None, total_bytes=None):
+        """`total_bytes()`: the size of the image being downloaded, read when the first block starts (flash.sh
+        builds it first). With it, progress is the whole download; without it, the current block."""
         self.argv, self.cwd, self.env = argv, cwd, env
         self.on_line, self.on_progress = on_line, on_progress or (lambda pct: None)
+        self.total_bytes = total_bytes
         self.proc = None
         self.cancelled = threading.Event()
-        self._last_pct = -10
+        self._blocks = {}           # block address -> bytes written so far
+        self._total = None
+        self._done = set()
 
     def cancel(self):
         self.cancelled.set()
@@ -91,14 +97,28 @@ class Runner:
         text = text.rstrip()
         if not text:
             return
-        m = PROGRESS.search(text)
+        m = PROGRESS.match(text)
         if m:
-            pct = int(m.group(1))
-            self.on_progress(pct)
-            if pct - self._last_pct < 10 and pct != 100:
-                return              # a progress bar redraw: keep every tenth percent in the log
-            self._last_pct = pct
+            self._progress(m)
+            return
         self.on_line("out", text)
+
+    def _progress(self, m):
+        """A progress-bar redraw: drives on_progress; the log gets one line per finished block, not the bar."""
+        addr, size, pct = int(m.group("addr"), 16), int(m.group("size")), min(int(m.group("pct")), 100)
+        if self._total is None:
+            try:
+                self._total = int(self.total_bytes()) if self.total_bytes else 0
+            except (OSError, ValueError, TypeError):
+                self._total = 0
+        self._blocks[addr] = size * pct // 100
+        if self._total > 0:
+            self.on_progress(min(100, sum(self._blocks.values()) * 100 // self._total))
+        else:
+            self.on_progress(pct)
+        if pct == 100 and addr not in self._done:
+            self._done.add(addr)
+            self.on_line("out", "%s0x%08x  %7d bytes written" % (m.group("prefix"), addr, size))
 
     def run(self):
         self.on_line("cmd", " ".join(_quote(a) for a in self.argv))

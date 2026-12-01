@@ -314,7 +314,8 @@ class FirmwareTab(QWidget):
     # -- actions -----------------------------------------------------------------------------------
     def _run(self, task, argv, label):
         env = firmware.environment(self.toolchain())
-        self.runner = firmware.Runner(argv, paths.REPO_DIR, env, self.win.bus.log, self.progress.emit)
+        total = (lambda: os.path.getsize(paths.BUILD_BIN)) if task == "flash" else None
+        self.runner = firmware.Runner(argv, paths.REPO_DIR, env, self.win.bus.log, self.progress.emit, total)
         self.task = task
         self.bar.setValue(0)
         self.bar.setVisible(task == "flash")
