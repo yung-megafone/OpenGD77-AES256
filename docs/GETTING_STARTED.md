@@ -231,8 +231,9 @@ Slots** (section 8) to see what is there.
 
 ### How keys work here
 
-- The radio has **15 key slots**. Each holds one key: **AES-256** (32 bytes, written as 64 hex characters)
-  or **Enhanced Privacy** (RC4 with a 40-bit key: 5 bytes, 10 hex characters; see the note below).
+- The radio has **15 key slots**. Each holds one key: **AES-256** (32 bytes, written as 64 hex characters),
+  **Enhanced Privacy** (RC4 with a 40-bit key: 5 bytes, 10 hex characters), or **TYT EP** (16 bytes, 32 hex
+  characters); see "Which EP is which" below.
 - **A call names its key by slot number,** and the receiving radio decrypts with the key in that slot. So
   **a shared key must sit in the same slot on every radio**: a key in slot 2 here and slot 5 there will not
   work, even though it is the same key.
@@ -245,15 +246,28 @@ Slots** (section 8) to see what is there.
 
 ### Which "EP" is which
 
-"Enhanced Privacy" means two different things on these radios, and only one of them is supported:
+"Enhanced Privacy" means two different things on these radios:
 
 | Name | Key | OpenTYT |
 | --- | --- | --- |
-| **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** this is OpenTYT's EP |
+| **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** OpenTYT's "EP (RC4)" |
 | **TYT Universal RC4** (the stock TYT firmware's RC4 mode) | 40-bit (10 hex) | **Yes:** the same scheme as MotoTRBO EP; a stock TYT in Universal RC4 and an OpenTYT radio talk to each other |
-| **TYT EP** (the stock TYT firmware's own "Enhanced Privacy") | 128-bit (32 hex) | **No:** a different, TYT-specific scheme, not supported yet |
+| **TYT EP** (the stock TYT firmware's own "Privacy: Enhanced") | 128-bit (32 hex) | **Yes, as "TYT EP":** a different, TYT-specific scheme, and **scrambling, not encryption** (see below) |
 
-So to talk to a stock TYT radio with RC4, set it to **Universal RC4**, not TYT EP.
+So to talk to a stock TYT radio with RC4, set it to **Universal RC4** and use an EP (RC4) key here; to talk to one in
+TYT's own "Enhanced" mode, use a TYT EP key here.
+
+**About TYT EP.** Its 128-bit key only picks one fixed 49-bit pattern that every voice frame is XORed with, and the
+recipe is public, so anyone who works out that pattern hears every call on that key. Treat it as keeping casual
+listeners out, not as security; use AES-256 when it matters. It also works differently from AES and EP:
+
+- Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Encrypt TX to the TYT EP slot
+  (or make it the global TX key). That channel then scrambles what it sends and descrambles **every** call it hears,
+  so a clear call on it comes out garbled, as on a stock TYT with privacy on. Keep clear traffic on other channels.
+- The key-ID style does not apply: a TYT EP call always announces `0xF0` plus the slot number.
+- Encrypted SMS is not available on a TYT EP slot: messages go out in clear.
+- Only one key (`00..01`) has been checked against a stock TYT so far; see BUILD.md, "TYT EP", for what is still being
+  confirmed.
 
 ### In the app
 
