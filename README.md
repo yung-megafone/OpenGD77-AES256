@@ -1,83 +1,82 @@
-# OpenGD77-AES256 (TYT MD-UV390 Plus, 10W)
+# OpenTYT: OpenGD77 with AES-256 and Enhanced Privacy for the TYT MD-UV390 Plus (10W)
 
-An experimental fork of [OpenGD77](https://opengd77.com) for the **TYT MD-UV390 Plus (10W)** that adds
-**TYT-compatible DMRA AES-256 encrypted voice** — interoperable with the stock TYT "Universal" AES256
-firmware. Stock OpenGD77 has no encryption; this is a reverse-engineering / interop project, not an
-upstream feature.
+A fork of [OpenGD77](https://opengd77.com) for the **TYT MD-UV390 Plus (10 W)** that adds encrypted DMR voice
+compatible with TYT's own radios: **DMRA AES-256**, interoperable with the stock TYT "Universal" AES-256
+firmware, and **Motorola Enhanced Privacy (RC4)**. Stock OpenGD77 has no encryption; this is a
+reverse-engineering and interoperability project, not an upstream feature.
 
-It is built on the official OpenGD77 source release **R20260131**, target `MDUV380_10W_PLUS_FW`
-(`PLATFORM_MDUV380` + `PLATFORM_VARIANT_UV380_PLUS_10W`). All the normal OpenGD77 functionality
-(DMR/FM transmit + receive, hotspot, etc.) is unchanged. AES-256 is always compiled in: every build of
-this fork is an AES build.
+It is built on the official OpenGD77 source release **R20260131** for the 10 W Plus target
+(`MDUV380_10W_PLUS_FW`). Everything else OpenGD77 does (DMR and FM, hotspot, and so on) is unchanged, and
+every build includes the encryption.
 
 ## ⚠️ Legal
 
-AES-256 encrypted voice is **illegal on amateur radio bands in most countries**; it is only valid on
-licensed commercial / PMR allocations. Use this only where you are licensed to transmit encrypted
-voice. The source and binaries are also **non-commercial use only** — see [`license.txt`](license.txt).
+Encrypted voice is **illegal on amateur radio bands in most countries**; use it only where you are licensed to
+transmit encrypted traffic, such as licensed commercial or PMR allocations. The source and binaries are
+**non-commercial use only**: see [`license.txt`](license.txt).
+
+## Start here
+
+| You want to | Read |
+| --- | --- |
+| Go from a stock radio to OpenTYT with keys loaded and channels encrypting | **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** |
+| Use the desktop app (keys, donor check, build, flash) | [MDUV380_firmware/tools/gui/README.md](MDUV380_firmware/tools/gui/README.md) |
+| Build with other options, use the tools, run the tests, read how it works | [BUILD.md](BUILD.md) |
+| Remote provisioning over DMR (design) | [MDUV380_firmware/PROVISIONING.md](MDUV380_firmware/PROVISIONING.md) |
+| Operate the radio (general OpenGD77 use, codeplugs) | [OpenGD77 user guide](https://github.com/LibreDMR/OpenGD77_UserGuide) |
+
+In short:
+
+```sh
+./flash.sh '/path/to/MD9600-CSV(2571V5)-V26.45.bin'       # radio in DFU mode: check donor, build, flash
+python3 MDUV380_firmware/tools/aes_key_tool.py --key <64 hex> --keyid 1 --tx-key 1   # load a key, make it the TX key
+```
+
+or do both from the app: `python3 MDUV380_firmware/tools/gui/run_gui.py`.
+
+DMR needs the AMBE+2 vocoder, which no OpenGD77 source or build contains: the firmware loader merges it at
+flash time from TYT's **MD-9600 V5** firmware, which you supply. **Do not flash this firmware to a 5 W radio.**
 
 ## What it adds
 
-Implements the standardized **DMR Association AES-256** scheme (Motorola/Hytera-compatible, ETSI TS
-102 361) that the MD-UV390 Plus "Universal" mode uses, so this firmware and a stock TYT radio can
-encrypt/decrypt each other:
+- **DMRA AES-256 voice**, transmit and receive (the DMR Association scheme used by Motorola, Hytera and TYT's
+  "Universal" mode): AES-256 in OFB mode over the 49-bit AMBE voice parameters, with a 32-bit message
+  indicator carried in the PI header and in-band (late entry), and the call announced in the voice LC and the
+  late-entry single block.
+- **Motorola Enhanced Privacy (RC4, 40-bit keys)** voice, transmit and receive.
+- **15 key slots** in the stock TYT key table: keys survive reboots, firmware flashes and a swap back to stock
+  firmware. Load them over USB with verification (`aes_key_tool.py` or the app), or on the radio.
+- **Per-channel keys:** each channel transmits with its own key, the global TX key, or in clear.
+- **A desktop app** (the OpenTYT CPS extension) for keys, building and flashing.
+- **Optional, off by default:** encrypted DMR SMS, fast analog scan, the dual screen and the TA2TWC screens
+  (the `full` profile), remote provisioning over DMR, and bench diagnostics. See
+  [BUILD.md, "Build flags"](BUILD.md#build-flags).
 
-- **AES-256 in OFB mode**, the keystream XORed onto the decoded 49-bit AMBE voice parameters.
-- A 32-bit **Message Indicator (MI)** carried in the PI header, expanded to a 128-bit IV by an LFSR
-  (`dmr_lfsr128d`) and advanced one step per superframe.
-- The MI also conveyed **in-band in the AMBE codeword bits** (Late-Entry MI, Golay(24,12)+CRC4), with
-  the call announced over the air via the encrypted-call LC (FID `0x10` / SO `0x40`) and the burst-F
-  EMB **Late-Entry Single Block** (alg/key).
+## Status: working on hardware
 
-### Status — working on hardware
+Validated on real MD-UV390 10W Plus radios, cross-checked with HackRF captures and DSD-FME.
 
-Validated on real MD-UV390 10W Plus radios, cross-checked with HackRF captures + DSD-FME.
-
-- **TX:** a bone-stock TYT MD-UV390 decodes this firmware's encrypted transmissions to clear voice —
-  full interoperable signalling (keystream + Late-Entry MI + encrypted-call LC + EMB Single Block +
-  PI-Header preamble).
-- **RX:** decrypts a stock TYT's AES-256 voice to clear audio, including **rapid back-to-back calls**
-  (the receiver locks the new call's MI directly from the in-band Late-Entry, like a stock receiver).
-- **Keys:** stored persistently in the SPI-flash custom-data region (survive reboots and firmware
-  flashes), loaded via a host tool over the OpenGD77 CPS USB protocol.
-
-## Build & flash
-
-See **[BUILD.md](BUILD.md)** for the full toolchain, the required AMBE codec donor (MD-9600 V5), and
-DFU flashing. In short:
-
-```sh
-cd MDUV380_firmware
-make -j$(nproc)
-python3 tools/opengd77_stm32_firmware_loader.py -s <MD9600-V5-donor.bin> \
-        -f build/openuv380-10w.bin -m MD-UV380
-```
-
-DMR needs the proprietary AMBE+2 vocoder, which is **not** present in this (or any OpenGD77)
-source/binary; the loader merges it from an **MD-9600 V5** donor at flash time (see BUILD.md).
-**Do not flash a 5W build to a 10W radio.**
-
-### Optional features and diagnostics
-
-Everything beyond AES voice is behind an off-by-default build flag: encrypted SMS, fast analog scan, the dual
-screen and the TA2TWC screens as features, plus the bench and AES diagnostics. The flags, their measured RAM
-cost and the named build profiles (`make PROFILE=full`, `make PROFILE=dev-aes`, ...) are documented in
-[BUILD.md, "Build flags"](BUILD.md#build-flags).
+- **TX:** a stock TYT MD-UV390 decodes this firmware's AES-256 transmissions to clear voice.
+- **RX:** this firmware decrypts a stock TYT's AES-256 voice, including rapid back-to-back calls (it locks
+  each new call's message indicator from the in-band late entry, as a stock receiver does).
+- **Keys:** loaded and verified over USB; they persist across reboots and firmware flashes.
 
 ## License
 
-This fork inherits the OpenGD77 license — **BSD-3-clause style with a non-commercial clause**. The full
-text is in [`license.txt`](license.txt); commercial use of the source or binaries is forbidden. All
-upstream source files and copyright headers are preserved.
+This fork inherits the OpenGD77 license: **BSD-3-clause style with a non-commercial clause**. The full text is
+in [`license.txt`](license.txt); commercial use of the source or binaries is forbidden. All upstream source files
+and copyright headers are preserved. The desktop app in `MDUV380_firmware/tools/gui` and its supporting
+modules are new work under the MIT licence (see the SPDX headers in those files).
 
 ## Credits
 
-OpenGD77 was conceived by Kai DG4KLU and developed by Roger Clark VK3KYY, latterly assisted by Daniel
-F1RMB, Alex DL4LEX, Colin G4EML and many others (lead developer / source gatekeeper: Roger VK3KYY) —
-see the upstream project for the full contributor list. On top of their work, this fork adds DMRA
-AES-256 and Motorola Enhanced Privacy (RC4) voice, plus optional ports of the TA2TWC screens
-(josephddt/OpenGD77-TA2TWC) and Eren TA3BZC's dual screen. Fork contributors include yung-megafone.
-The DMRA AES scheme reference implementation is
-[DSD-FME](https://github.com/lwvmobile/dsd-fme) by lwvmobile.
-
-User guide (general OpenGD77 operation): https://github.com/LibreDMR/OpenGD77_UserGuide
+- **OpenGD77**, on which all of this is built, was conceived by Kai DG4KLU and developed by Roger Clark VK3KYY,
+  latterly with Daniel F1RMB, Alex DL4LEX, Colin G4EML and many others (lead developer and source gatekeeper:
+  Roger VK3KYY). See the upstream project for the full contributor list.
+- **dondch** wrote the AES-256 fork: DMRA AES-256 voice and its interoperability with stock TYT radios,
+  encrypted SMS, the key store and the key tool.
+- **yung-megafone** added Enhanced Privacy (RC4) voice, per-key ID styles, key verification, and the
+  OpenTYT CPS extension.
+- Optional ports of the TA2TWC screens (josephddt/OpenGD77-TA2TWC) and Eren TA3BZC's dual screen.
+- The DMRA AES scheme's reference implementation is [DSD-FME](https://github.com/lwvmobile/dsd-fme) by
+  lwvmobile.
