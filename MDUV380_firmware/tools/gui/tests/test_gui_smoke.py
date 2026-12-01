@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from opentyt_cps.ui import app as A  # noqa: E402
 
@@ -28,7 +29,7 @@ def win(qapp, tmp_path):
     w = A.build_window(simulate=True, settings=settings)
     w.show()
     yield w
-    w.jobs.wait(5000)
+    pump(QApplication.instance(), w)     # deliver the jobs' finished signals, or close() asks "quit anyway?"
     w.close()
 
 
