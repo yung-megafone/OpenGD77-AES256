@@ -28,6 +28,12 @@ header, SHA-256, and the codec entry points, using `tools/verify_codec_donor.py`
 mode (USB `0483:df11`). To get there, power the radio on while holding PTT and the top side button. The donor
 is only ever read: the tool remembers its path and never copies the file.
 
+While it flashes, two bars track the download: the current flash block, and the whole image. The console lists
+the loader's steps (erasing, then one line per block written).
+
+![A flash in progress: the donor checks passed, the radio in DFU mode, block 0x08040000 at 95% and the whole
+flash at 41%](docs/flash-in-progress.png)
+
 **Console.** Shows every command run, the serial command and reply bytes in hex, and the output of
 `flash.sh` and the loader. **Copy**, **Clear** and **Log to file** are above it. Key bytes never appear in the
 console or the log: a key shows only as its length, and the radio replies with 16-bit check values, not keys.
