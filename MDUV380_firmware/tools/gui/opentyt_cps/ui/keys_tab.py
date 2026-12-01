@@ -1,0 +1,461 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 yung-megafone
+"""The Keys tab: the 15 key slots (what `aes_key_tool.py --show` prints) and per-slot write / verify / style / TX.
+
+Key text lives only in the masked field and is cleared after a verified write; the console and log get the
+command with the key replaced by its length, and the radio's 16-bit check values.
+"""
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSplitter,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+
+from ..core import keys
+from . import theme
+
+COLUMNS = ["Slot", "Algorithm", "Flash check", "RAM check", "Key-ID style", "TX"]
+STYLE_TIPS = {
+    keys.STYLE_AUTO: "AES-256 keys send 0xF0|id (the TYT scheme), EP keys send the plain id (the default)",
+    keys.STYLE_PLAIN: "send the bare id 1..15",
+    keys.STYLE_TYT: "send 0xF0|id",
+}
+
+
+def _check_text(kind, chk):
+    return "%04x" % chk if kind != keys.KIND_EMPTY else "----"
+
+
+class KeysTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.slots = {}             # slot -> SlotCheck from the last read
+        self.tx_key = None          # set by this tool this session; the radio cannot report it
+        self.busy = False
+
+        lay = QHBoxLayout(self)
+        m = theme.METRICS.margin
+        lay.setContentsMargins(m, m, m, m)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
+        lay.addWidget(split)
+
+        # -- left: the slot table ----------------------------------------------------------------
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(6)
+        top = QHBoxLayout()
+        self.read_btn = QPushButton("Read All Slots")
+        self.read_btn.setToolTip("Ask the radio for every slot's kind and check value (aes_key_tool.py --show). "
+                                 "No key bytes are read.")
+        self.read_btn.clicked.connect(self.read_all)
+        self.read_note = QLabel("Not read yet.")
+        self.read_note.setObjectName("Dim")
+        top.addWidget(self.read_btn)
+        top.addWidget(self.read_note, 1)
+        ll.addLayout(top)
+
+        self.table = QTableWidget(keys.SLOT_MAX, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.horizontalHeaderItem(5).setToolTip("The TX key this tool selected in this session. The radio "
+                                                      "has no command to report it, so it is blank until set here.")
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.itemSelectionChanged.connect(self._slot_selected)
+        ll.addWidget(self.table, 1)
+        note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
+                      "(RAM). TX shows the key selected from here this session; the radio cannot report it.")
+        note.setObjectName("Hint")
+        note.setWordWrap(True)
+        ll.addWidget(note)
+        split.addWidget(left)
+
+        # -- right: the selected slot ------------------------------------------------------------
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.group = QGroupBox("Slot 1")
+        form = QFormLayout(self.group)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(8)
+
+        self.alg = QComboBox()
+        self.alg.addItem("AES-256  (64 hex)", keys.KIND_AES)
+        self.alg.addItem("EP / RC4  (10 hex)", keys.KIND_EP)
+        self.alg.currentIndexChanged.connect(self._key_edited)
+        form.addRow("Algorithm:", self.alg)
+
+        krow = QHBoxLayout()
+        krow.setSpacing(6)
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("key in hex")
+        self.key_edit.setFont(theme.mono_font())
+        self.key_edit.textChanged.connect(self._key_edited)
+        self.reveal = QPushButton("Show")
+        self.reveal.setCheckable(True)
+        self.reveal.setToolTip("Show or hide the key you are typing")
+        self.reveal.toggled.connect(self._reveal)
+        krow.addWidget(self.key_edit, 1)
+        krow.addWidget(self.reveal)
+        form.addRow("Key:", krow)
+        self.key_hint = QLabel("")
+        self.key_hint.setObjectName("Hint")
+        form.addRow("", self.key_hint)
+
+        srow = QHBoxLayout()
+        srow.setSpacing(16)
+        self.style_group = QButtonGroup(self)
+        for sid in (keys.STYLE_AUTO, keys.STYLE_PLAIN, keys.STYLE_TYT):
+            rb = QRadioButton(keys.STYLE_LABELS[sid])
+            rb.setToolTip(STYLE_TIPS[sid])
+            self.style_group.addButton(rb, sid)
+            srow.addWidget(rb)
+        self.style_group.button(keys.STYLE_AUTO).setChecked(True)
+        srow.addStretch(1)
+        form.addRow("Key-ID style:", srow)
+
+        b1 = QHBoxLayout()
+        b1.setSpacing(6)
+        self.write_btn = QPushButton("Write Key")
+        self.write_btn.setDefault(True)
+        self.write_btn.setToolTip("Write the key and the chosen style to this slot, then verify it")
+        self.write_btn.clicked.connect(self.write_key)
+        self.verify_btn = QPushButton("Verify")
+        self.verify_btn.setToolTip("Compare the slot with the key typed above (no write). "
+                                   "With no key typed, show the slot's check values.")
+        self.verify_btn.clicked.connect(self.verify)
+        self.style_btn = QPushButton("Set Style Only")
+        self.style_btn.setToolTip("Change only this slot's key-ID style")
+        self.style_btn.clicked.connect(self.set_style)
+        b1.addWidget(self.write_btn)
+        b1.addWidget(self.verify_btn)
+        b1.addWidget(self.style_btn)
+        form.addRow(b1)
+
+        b2 = QHBoxLayout()
+        b2.setSpacing(6)
+        self.tx_btn = QPushButton("Transmit With This Key")
+        self.tx_btn.setToolTip("Select this slot as the TX key (aes_key_tool.py --tx-key N)")
+        self.tx_btn.clicked.connect(lambda: self.set_tx(self.current_slot()))
+        self.tx_off_btn = QPushButton("Encrypted TX Off")
+        self.tx_off_btn.setToolTip("aes_key_tool.py --tx-key 0")
+        self.tx_off_btn.clicked.connect(lambda: self.set_tx(0))
+        b2.addWidget(self.tx_btn)
+        b2.addWidget(self.tx_off_btn)
+        form.addRow(b2)
+        rl.addWidget(self.group)
+
+        res = QGroupBox("Result")
+        rlay = QVBoxLayout(res)
+        self.result = QLabel("")
+        self.result.setFont(theme.mono_font())
+        self.result.setTextFormat(Qt.TextFormat.RichText)
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        rlay.addWidget(self.result, 1)
+        rl.addWidget(res, 1)
+        split.addWidget(right)
+        split.setSizes([560, 420])
+
+        self._fill_table()
+        self.table.selectRow(0)
+        self._key_edited()
+        win.target_changed.connect(self._target_changed)
+        win.mode_changed.connect(lambda m: self._update_buttons())
+        win.jobs.busy_changed.connect(lambda b: self._update_buttons())
+        if win.simulated:
+            self.read_all()
+
+    # -- helpers -----------------------------------------------------------------------------------
+    def current_slot(self):
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() + 1 if rows else 1
+
+    def current_style(self):
+        return self.style_group.checkedId()
+
+    def current_kind(self):
+        return self.alg.currentData()
+
+    def _reveal(self, on):
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        self.reveal.setText("Hide" if on else "Show")
+
+    def _key_edited(self, *_):
+        text = keys.clean_hex(self.key_edit.text())
+        need = keys.KEY_HEX_LEN[self.current_kind()]
+        if not text:
+            self.key_hint.setText("%d hex characters" % need)
+            self.key_hint.setStyleSheet("")
+        else:
+            err = keys.key_error(text, self.current_kind())
+            self.key_hint.setText("%d of %d hex characters%s" % (len(text), need, "" if not err else "  —  " + err))
+            self.key_hint.setStyleSheet("color: %s;" % theme.status_color("ok" if not err else "warn"))
+        self._update_buttons()
+
+    def _update_buttons(self):
+        ready = not self.win.jobs.busy
+        valid = keys.key_error(self.key_edit.text(), self.current_kind()) is None
+        self.read_btn.setEnabled(ready)
+        self.write_btn.setEnabled(ready and valid)
+        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn):
+            b.setEnabled(ready)
+
+    def _show_result(self, lines, state):
+        """Check rows green/red by their verdict; the last line (the conclusion) in the state's color."""
+        p = theme.PALETTE
+        out = []
+        for i, line in enumerate(lines):
+            if "MISMATCH" in line:
+                c = p.error
+            elif line.rstrip().endswith("OK"):
+                c = p.ok
+            elif i == len(lines) - 1 and state != "info":
+                c = theme.status_color(state)
+            else:
+                c = p.text
+            out.append("<span style='color:%s; white-space:pre;'>%s</span>" % (c, _html(line)))
+        self.result.setText("<br>".join(out))
+
+    def _fail(self, what, e):
+        msg = str(e) or e.__class__.__name__
+        self._show_result(["%s failed:" % what, msg], "error")
+        self.win.bus.log("err", "%s: %s" % (what, msg))
+        self.win.set_status("%s failed: %s" % (what, msg), "error")
+
+    def _target(self):
+        try:
+            return keys.KeyService(self.win.target(), log=self.win.bus.log)
+        except keys.KeyToolError as e:
+            self._fail("Radio", e)
+            return None
+
+    # -- table -------------------------------------------------------------------------------------
+    def _fill_table(self):
+        p = theme.PALETTE
+        for row in range(keys.SLOT_MAX):
+            slot = row + 1
+            c = self.slots.get(slot)
+            if c is None:
+                vals = [str(slot), "not read", "", "", "", ""]
+            else:
+                vals = [str(slot), keys.KINDS.get(c.kind_flash, "?"), _check_text(c.kind_flash, c.check_flash),
+                        _check_text(c.kind_ram, c.check_ram), keys.STYLE_LABELS.get(c.style, "?"), ""]
+                if c.kind_ram != c.kind_flash:
+                    vals[1] += "  (in use: %s)" % keys.KINDS.get(c.kind_ram, "?")
+            if self.tx_key == slot:
+                vals[5] = "●"
+            for col, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                it.setTextAlignment((Qt.AlignmentFlag.AlignCenter if col in (0, 5) else Qt.AlignmentFlag.AlignLeft)
+                                    | Qt.AlignmentFlag.AlignVCenter)
+                if c is None or (col in (1, 2, 3) and not keys.occupied(c)):
+                    it.setForeground(QColor(p.text_disabled))
+                if c is not None and col == 3 and (c.kind_ram, c.check_ram) != (c.kind_flash, c.check_flash):
+                    it.setForeground(QColor(p.error))
+                    it.setToolTip("The copy in use differs from the copy in flash")
+                if col == 5 and vals[5]:
+                    it.setForeground(QColor(p.accent_strong))
+                    it.setToolTip("Selected as the TX key from this tool")
+                self.table.setItem(row, col, it)
+
+    def _slot_selected(self):
+        slot = self.current_slot()
+        self.group.setTitle("Slot %d" % slot)
+        c = self.slots.get(slot)
+        if c is not None:
+            if c.kind_flash in (keys.KIND_AES, keys.KIND_EP):
+                self.alg.setCurrentIndex(self.alg.findData(c.kind_flash))
+            btn = self.style_group.button(c.style)
+            if btn:
+                btn.setChecked(True)
+
+    def _target_changed(self):
+        self.slots.clear()
+        self.tx_key = None
+        self._fill_table()
+        self.read_note.setText("Not read yet.")
+        self.result.setText("")
+        if self.win.simulated:
+            self.read_all()
+
+    def _update_slot(self, slot, c):
+        self.slots[slot] = c
+        sel = self.current_slot()
+        self._fill_table()
+        self.table.selectRow(sel - 1)
+
+    # -- actions -----------------------------------------------------------------------------------
+    def read_all(self):
+        svc = self._target()
+        if not svc:
+            return
+        self.win.set_status("Reading all slots...")
+
+        def done(checks):
+            self.slots = {i + 1: c for i, c in enumerate(checks)}
+            sel = self.current_slot()
+            self._fill_table()
+            self.table.selectRow(sel - 1)
+            used = sum(1 for c in checks if keys.occupied(c))
+            self.read_note.setText("%d of %d slots hold a key." % (used, len(checks)))
+            for i, c in enumerate(checks, 1):
+                self.win.bus.log("out", keys.check_lines(i, c))
+            self.win.set_status("Read %d slots" % len(checks), "ok")
+
+        self.win.jobs.radio(svc.read_all, on_done=done, on_error=lambda e: self._fail("Reading the slots", e))
+
+    def write_key(self):
+        slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
+        err = keys.key_error(self.key_edit.text(), kind)
+        if err:
+            self._fail("Write", err)
+            return
+        svc = self._target()
+        if not svc:
+            return
+        self.win.set_status("Checking slot %d before writing..." % slot)
+
+        def checked(c):
+            self._update_slot(slot, c)
+            if keys.occupied(c):
+                r = QMessageBox.warning(
+                    self, "Overwrite slot %d?" % slot,
+                    "Slot %d already holds a key:\n\n    flash: %s  check %s\n    in use: %s  check %s\n\n"
+                    "Writing replaces it. The old key cannot be recovered from the radio.\n\nOverwrite slot %d?" % (
+                        slot, keys.KINDS.get(c.kind_flash, "?"), _check_text(c.kind_flash, c.check_flash),
+                        keys.KINDS.get(c.kind_ram, "?"), _check_text(c.kind_ram, c.check_ram), slot),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel)
+                if r != QMessageBox.StandardButton.Yes:
+                    self.win.bus.log("info", "write to slot %d cancelled: the slot was not changed" % slot)
+                    self.win.set_status("Write cancelled")
+                    return
+            self._do_write(svc, slot, kind, style)
+
+        self.win.jobs.radio(svc.check_slot, slot, on_done=checked,
+                            on_error=lambda e: self._fail("Checking slot %d" % slot, e))
+
+    def _do_write(self, svc, slot, kind, style):
+        key_text = self.key_edit.text()
+        self.win.set_status("Writing %s key to slot %d..." % (keys.KINDS[kind], slot))
+
+        def job():
+            res = svc.write_key(slot, key_text, kind, style)
+            return res, svc.check_slot(slot)
+
+        def done(out):
+            res, c = out
+            self._update_slot(slot, c)
+            lines = ["writing %s key to slot %d ..." % (keys.KINDS[kind], slot)] + res.lines()
+            if res.ok:
+                lines.append("VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)
+                self.key_edit.clear()
+                self.reveal.setChecked(False)
+                self.win.bus.log("ok", "VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)
+                self.win.set_status("Slot %d written and verified" % slot, "ok")
+            else:
+                lines.append("FAILED: the radio's copy is not the key you sent.")
+                self.win.bus.log("err", "FAILED: slot %d: the radio's copy is not the key you sent." % slot)
+                self.win.set_status("Slot %d: the radio's copy is not the key you sent" % slot, "error")
+            for line in res.lines():
+                self.win.bus.log("out", line)
+            self._show_result(lines, "ok" if res.ok else "error")
+
+        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Writing slot %d" % slot, e))
+
+    def verify(self):
+        slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
+        text = self.key_edit.text().strip()
+        if text:
+            err = keys.key_error(text, kind)
+            if err:
+                self._fail("Verify", err)
+                return
+        svc = self._target()
+        if not svc:
+            return
+        self.win.set_status("Verifying slot %d..." % slot)
+
+        def job():
+            return svc.verify(slot, text or None, kind, style if text else None), svc.check_slot(slot)
+
+        def done(out):
+            res, c = out
+            self._update_slot(slot, c)
+            if not text:
+                line = keys.check_lines(slot, c)
+                self._show_result(["slot %d (no key typed: check values only)" % slot, line], "info")
+                self.win.bus.log("out", line)
+                self.win.set_status("Slot %d checked" % slot)
+                return
+            lines = ["verifying slot %d against the key typed above ..." % slot] + res.lines()
+            lines.append("MATCH: slot %d holds this key, with this style." % slot if res.ok else
+                         "DIFFERENT: slot %d does not hold this key (or its style differs)." % slot)
+            for line in res.lines():
+                self.win.bus.log("out", line)
+            self.win.bus.log("ok" if res.ok else "err", lines[-1])
+            self.win.set_status(lines[-1], "ok" if res.ok else "error")
+            self._show_result(lines, "ok" if res.ok else "error")
+
+        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Verifying slot %d" % slot, e))
+
+    def set_style(self):
+        slot, style = self.current_slot(), self.current_style()
+        svc = self._target()
+        if not svc:
+            return
+
+        def job():
+            st, ok = svc.set_style(slot, style)
+            return st, ok, svc.check_slot(slot)
+
+        def done(out):
+            st, ok, c = out
+            self._update_slot(slot, c)
+            line = "slot %d key-ID style: %s  %s" % (slot, keys.kt.STYLE_NAMES.get(st, "?"), "OK" if ok else "MISMATCH")
+            self._show_result([line], "ok" if ok else "error")
+            self.win.bus.log("ok" if ok else "err", line)
+            self.win.set_status(line, "ok" if ok else "error")
+
+        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Setting the style of slot %d" % slot, e))
+
+    def set_tx(self, slot):
+        if slot:
+            c = self.slots.get(slot)
+            if c is not None and not keys.occupied(c):
+                r = QMessageBox.question(self, "Empty slot", "Slot %d holds no key. Transmit with it anyway?" % slot)
+                if r != QMessageBox.StandardButton.Yes:
+                    return
+        svc = self._target()
+        if not svc:
+            return
+
+        def done(_):
+            self.tx_key = slot
+            sel = self.current_slot()
+            self._fill_table()
+            self.table.selectRow(sel - 1)
+            line = "TX key set to %d (%s)." % (slot, "encrypted TX off" if slot == 0 else "encrypted TX on")
+            self._show_result([line], "ok")
+            self.win.bus.log("ok", line)
+            self.win.set_status(line, "ok")
+
+        self.win.jobs.radio(svc.set_tx_key, slot, on_done=done, on_error=lambda e: self._fail("Selecting the TX key", e))
+
+
+def _html(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

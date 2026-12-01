@@ -225,7 +225,7 @@ QScrollBar::handle:hover {{ background: {p.hover_bg}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
-QSplitter::handle {{ background: {p.border}; }}
+QSplitter::handle {{ background: transparent; }}
 QMessageBox QLabel {{ background: transparent; }}
 QDialog {{ background: {p.window_bg}; }}
 QTextBrowser {{ background: {p.input_bg}; border: 1px solid {p.border_strong}; }}

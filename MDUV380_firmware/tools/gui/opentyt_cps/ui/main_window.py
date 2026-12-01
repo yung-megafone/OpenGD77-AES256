@@ -67,6 +67,7 @@ class MainWindow(QMainWindow):
         self.sim_dfu = False
         self.mode = devices.ModeInfo(devices.MODE_NONE, None, "")
         self._polling = False
+        self._last_port = None
 
         self._build_menu()
         self._build_body()
@@ -259,7 +260,9 @@ class MainWindow(QMainWindow):
         self.act_sim.setChecked(data == "sim")
         self.act_sim.blockSignals(False)
         self.act_sim_dfu.setEnabled(data == "sim")
-        self.target_changed.emit()
+        if data != self._last_port:
+            self._last_port = data
+            self.target_changed.emit()
         self.poll_mode()
 
     @property

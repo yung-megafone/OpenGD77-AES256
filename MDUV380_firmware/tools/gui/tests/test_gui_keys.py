@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 yung-megafone
+"""The Keys tab, driven headless against the simulated radio."""
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
+
+from opentyt_cps.core import keys  # noqa: E402
+from opentyt_cps.ui import app as A  # noqa: E402
+from opentyt_cps.ui.keys_tab import KeysTab  # noqa: E402
+
+AES = "3c" * 32
+EP = "a1b2c3d4e5"
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return A.make_app()
+
+
+@pytest.fixture
+def win(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(keys.kt.time, "sleep", lambda s: None)
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    w = A.build_window(simulate=True, settings=settings)
+    w.sim_radio.latency = 0
+    w.show()
+    pump(qapp, w)
+    yield w
+    pump(qapp, w)
+    w.close()
+
+
+def pump(qapp, win, rounds=30):
+    for _ in range(rounds):
+        win.jobs.wait(5000)
+        qapp.processEvents()
+
+
+def tab(win):
+    return next(win.tabs.widget(i) for i in range(win.tabs.count()) if isinstance(win.tabs.widget(i), KeysTab))
+
+
+def test_reads_all_15_slots_on_start(qapp, win):
+    t = tab(win)
+    assert len(t.slots) == 15
+    assert t.table.item(0, 1).text() == "empty"
+    assert "0 of 15" in t.read_note.text()
+
+
+def test_write_verify_and_mask(qapp, win):
+    t = tab(win)
+    t.table.selectRow(1)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.key_edit.setText(AES)
+    t.style_group.button(keys.STYLE_PLAIN).setChecked(True)
+    assert t.write_btn.isEnabled()
+    t.write_key()
+    pump(qapp, win)
+    assert win.sim_radio.flash[2] == (keys.KIND_AES, bytes.fromhex(AES))
+    assert win.sim_radio.style[2] == keys.STYLE_PLAIN
+    assert "VERIFIED" in t.result.text()
+    assert t.key_edit.text() == ""                       # cleared after a verified write
+    assert t.table.item(1, 1).text() == "AES-256"
+    assert t.table.item(1, 4).text() == "Plain"
+    console = win.console.text().lower().replace(" ", "")
+    assert AES not in console and "3c3c3c3c" not in console
+    assert "<64hexcharshidden>" in console
+
+
+def test_overwrite_needs_confirmation(qapp, win, monkeypatch):
+    t = tab(win)
+    t.table.selectRow(2)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_EP))
+    t.key_edit.setText(EP)
+    t.write_key()
+    pump(qapp, win)
+    first = win.sim_radio.flash[3]
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.Cancel)
+    t.key_edit.setText("0102030405")
+    t.write_key()
+    pump(qapp, win)
+    assert asked and "Overwrite slot 3" in asked[0][1]
+    assert win.sim_radio.flash[3] == first              # cancelled: unchanged
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    t.write_key()
+    pump(qapp, win)
+    assert win.sim_radio.flash[3] == (keys.KIND_EP, bytes.fromhex("0102030405"))
+
+
+def test_refused_write_shows_the_tools_message(qapp, win):
+    t = tab(win)
+    win.sim_radio.behaviour = "refuse"
+    t.table.selectRow(4)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.key_edit.setText(AES)
+    t.write_key()
+    pump(qapp, win)
+    assert "nothing was stored" in t.result.text()
+    assert "nothing was stored" in win.console.text()
+
+
+def test_wrong_bytes_reported_as_mismatch(qapp, win):
+    t = tab(win)
+    win.sim_radio.behaviour = "wrongbytes"
+    t.table.selectRow(5)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.key_edit.setText(AES)
+    t.write_key()
+    pump(qapp, win)
+    assert "MISMATCH" in t.result.text() and "FAILED" in t.result.text()
+    assert t.key_edit.text() == AES                      # kept so the user can retry
+
+
+def test_verify_with_and_without_key(qapp, win):
+    t = tab(win)
+    win.sim_radio.handle(bytes([0x43, 0x80, 7]) + bytes.fromhex(AES))
+    t.table.selectRow(6)
+    t.verify()
+    pump(qapp, win)
+    assert "check values only" in t.result.text() and "AES-256" in t.result.text()
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.key_edit.setText(AES)
+    t.style_group.button(keys.STYLE_AUTO).setChecked(True)
+    t.verify()
+    pump(qapp, win)
+    assert "MATCH: slot 7" in t.result.text()
+    t.key_edit.setText("00" * 32)
+    t.verify()
+    pump(qapp, win)
+    assert "DIFFERENT" in t.result.text()
+
+
+def test_tx_key_and_style_only(qapp, win, monkeypatch):
+    t = tab(win)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    t.table.selectRow(8)
+    t.style_group.button(keys.STYLE_TYT).setChecked(True)
+    t.set_style()
+    pump(qapp, win)
+    assert win.sim_radio.style[9] == keys.STYLE_TYT
+    t.set_tx(9)
+    pump(qapp, win)
+    assert win.sim_radio.tx_key == 9 and t.table.item(8, 5).text() == "●"
+    t.set_tx(0)
+    pump(qapp, win)
+    assert win.sim_radio.tx_key == 0 and t.table.item(8, 5).text() == ""
+
+
+def test_old_firmware_explained(qapp, win):
+    t = tab(win)
+    win.sim_radio.behaviour = "nocheck"
+    t.read_all()
+    pump(qapp, win)
+    assert "0x8D" in t.result.text()
+
+
+def test_invalid_key_disables_write(qapp, win):
+    t = tab(win)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_EP))
+    t.key_edit.setText("abc")
+    assert not t.write_btn.isEnabled()
+    assert "3 of 10" in t.key_hint.text()
