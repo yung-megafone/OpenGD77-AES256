@@ -68,6 +68,12 @@ def key_error(text, kind):
         return str(e)
 
 
+def generate_key(kind):
+    """A new random key for `kind`, as hex, from the operating system's CSPRNG (secrets)."""
+    import secrets
+    return secrets.token_bytes(kt.KEY_LEN[kind]).hex()
+
+
 def mask_key(text):
     n = len(clean_hex(text))
     return "<%d hex chars hidden>" % n
