@@ -37,7 +37,9 @@ import re
 import subprocess
 import sys
 
-_FW_DIR = "~/repo/MDUV380_firmware"
+# The author's layout is ~/repo; anywhere else, use the firmware directory this script lives in.
+_FW_DIR = ("~/repo/MDUV380_firmware" if os.path.isdir(os.path.expanduser("~/repo/MDUV380_firmware"))
+           else os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 _BUILT_ELF = _FW_DIR + "/build/openuv380-10w.elf"
 # Deliberately NOT under build/: `make clean` is `rm -rf $(BUILD)`, so a stamp kept there
 # is destroyed by the very stock-build-and-clean cycle it exists to survive. (*.elf is
