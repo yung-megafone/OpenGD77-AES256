@@ -52,7 +52,9 @@ static const char *creditTexts[] =
 		"Dzmitry EW1ADG",
 #endif
 		"Jason VK7ZJA (SK)",
-		"yung-megafone",   // AES-256 / Enhanced Privacy fork
+		"dondch",          // DMRA AES-256 fork: voice RX/TX crypto at the AMBE layer, PI header / Late-Entry interop with stock TYT, encrypted SMS, key store and menu, per-channel encrypt
+		"yung-megafone",   // Enhanced Privacy (RC4) voice, per-key ID style, key verify/view, keyset tools
+
 #if defined(ENABLE_DUAL_SCREEN)
 		"Eren TA3BZC",   // dual screen / dual watch options
 #endif
