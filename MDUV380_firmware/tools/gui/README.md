@@ -42,7 +42,8 @@ them, and they are remembered.
 For the selected slot:
 
 - **Write Key:** write an AES-256 key (64 hex), an EP key (10 hex) or a TYT EP key (32 hex; scrambling, not
-  encryption) with its key-ID style (Auto, Plain or 0xF_; TYT EP has none), then verify the radio's copy in flash and
+  encryption, and work in progress: receive from stock TYT radios only) with its key-ID style (Auto, Plain or 0xF_;
+  TYT EP has none), then verify the radio's copy in flash and
   in use. Writing to a slot that holds a key asks first.
 - **Generate:** a new random key for the chosen algorithm, from the operating system's secure random source.
   Press **Show** and keep a copy for the other radios that need it (same key, same slot).

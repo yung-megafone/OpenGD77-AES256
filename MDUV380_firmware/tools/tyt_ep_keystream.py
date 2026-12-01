@@ -25,9 +25,9 @@ The scheme, as dsd-fme implements it (src/crypt-tyt.c, tyt_ep_aes_keystream_crea
 No dependencies. The AES-128 below is a plain FIPS-197 encryptor; it checks itself against the
 FIPS-197 example and against keystreams computed with dsd-fme's own AES code before printing anything.
 
-Checked on a stock TYT MD-UV390 Plus: with key 00000000000000000000000000000001, ciphertext XOR plaintext of
-every captured frame equals this mask and the descrambled audio is clear. Only that key has been checked so far,
-which pins the last key byte going first; a capture with a mixed key will settle the rest of the byte order.
+Checked on a stock TYT MD-UV390 Plus with key 00000000000000000000000000000001 and two mixed keys (ED465765...F63E,
+673474E8...7726): every captured frame matches this mask and the descrambled audio is clear, which settles the
+byte order.
 The firmware's copy is application/source/crypto/dmr_tyt_ep.c (tests/test_tyt_ep.c uses the same vectors).
 """
 import sys

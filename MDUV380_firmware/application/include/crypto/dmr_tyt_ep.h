@@ -15,9 +15,11 @@
  *   - RX leaves alone frames that ARRIVE as the AMBE+2 silence vector or with bits 24..43 all zero
  *     (dsd-fme's rules); TX XORs every frame.
  *
- * On the air a stock TYT EP call carries no PI header and no Privacy bit (voice LC SVC = 0x00); its
- * burst-F EMB single block announces alg field 5 (the AES-256 value) and key id 0xF0|slot. So nothing
- * on the air says "TYT EP": a slot's algorithm comes from DMR_ALG_TYT_EP, never from the air.
+ * On the air a stock TYT EP call carries no PI header and no Privacy bit (voice LC SVC = 0x00). Its burst-F
+ * embedded signalling depends on the Privacy No.; only its first 11 bits read as a DMRA single block (0x78D for
+ * No. 1, 0x4AF for No. 8), the rest is not the standard coding and is not reproduced here yet (BUILD.md, "TYT EP",
+ * Status: a stock TYT does not yet play OpenTYT's TYT EP calls). Nothing on the air says "TYT EP": a slot's
+ * algorithm comes from DMR_ALG_TYT_EP, never from the air.
  *
  * LEGAL: scrambled voice is not legal on amateur bands in most jurisdictions. Commercial/PMR only.
  */
@@ -34,7 +36,7 @@ extern "C" {
 #define DMR_TYT_EP_MASK_BYTES   7     /* 49 mask bits, MSB-first, low 7 bits of byte 6 unused (zero) */
 #define DMR_ALG_TYT_EP          0xE1  /* INTERNAL algorithm id for a TYT EP slot: never transmitted, and
                                        * distinct from every on-air ALG ID (0x21 RC4, 0x22 DES, 0x24/0x25 AES) */
-#define DMR_TYT_EP_SB_ALG       5     /* alg field a stock TYT EP call sends in its burst-F single block */
+#define DMR_TYT_EP_SB_ALG       5     /* alg field of the single block OpenTYT sends (stock's coding differs, see above) */
 
 /* One AES-128 block encryption (FIPS-197), in place. Exposed for the host tests. */
 void dmr_tyt_ep_aes128_encrypt(const uint8_t key[16], uint8_t block[16]);

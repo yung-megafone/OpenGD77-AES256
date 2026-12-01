@@ -1144,8 +1144,9 @@ int dmrAesTxEmbSb(uint8_t out4[4])
 {
     if (s_tytTxActive)
     {
-        /* What a stock TYT EP call sends: alg field 5 (the AES-256 value) and key id 0xF0|slot (0x78D for
-         * Privacy No. 1). Without the Privacy bit no receiver treats it as an AES call. */
+        /* A standard single block, alg field 5 and key id 0xF0|slot. NOT what a stock TYT EP call sends (its 32
+         * burst-F bits are a non-standard pattern per Privacy No.; BUILD.md, "TYT EP"). Without the Privacy bit
+         * no receiver treats it as an AES call. */
 #if defined(TYT_EP_TX_SB_RAW)
         /* Build-time experiment (make TYT_EP_TX_SB_RAW=0xD637BB7D): these exact 32 on-air bits, MSB first. */
         out4[0] = (uint8_t)(((uint32_t)(TYT_EP_TX_SB_RAW) >> 24) & 0xFF);

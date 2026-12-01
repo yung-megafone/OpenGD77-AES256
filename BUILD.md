@@ -214,7 +214,9 @@ firmware's own **TYT EP** mode ("Privacy: Enhanced" in TYT's CPS) is a different
 32 hex characters, the size of an AES-128 key); see "TYT EP" below. The `0x21` key-table type for EP slots is this
 fork's value; the type stock firmware writes for a Universal RC4 key has not been read from a radio yet.
 
-**TYT EP (the stock TYT "Enhanced" mode): scrambling, not encryption.** A slot can hold a TYT EP key (kind 3; CPS
+**TYT EP (the stock TYT "Enhanced" mode): scrambling, not encryption. Work in progress: receiving from a stock TYT
+works; a stock TYT does not yet play what OpenTYT transmits** (see "Status" at the end of this part). A slot can hold a
+TYT EP key (kind 3; CPS
 `0x8F`, `aes_key_tool.py --tyt-ep-key`, the app, or the radio's Crypto menu). The scheme
 (`application/source/crypto/dmr_tyt_ep.c`, after dsd-fme's `crypt-tyt.c`):
 
@@ -223,11 +225,13 @@ fork's value; the type stock firmware writes for a Universal RC4 key has not bee
 - Every voice frame's 49 AMBE+2 parameter bits are XORed with that same mask: no IV, no counter. On receive, frames
   that arrive as the silence vector or with bits 24..43 zero are left alone (dsd-fme's rules); transmit scrambles
   every frame.
-- **On the air** a stock TYT EP call is a plain voice call: LC `FLCO=0x00 FID=0x00 SVC=0x00` (no Privacy bit) and no
-  PI header. Its burst-F single block carries algorithm field 5 (the AES-256 value) and key ID `0xF0|slot` (`0x78D`
-  for Privacy No. 1). This firmware transmits exactly that, so a TYT EP slot's algorithm is the internal
-  `DMR_ALG_TYT_EP` (`0xE1`), never read from the air, and the AES path never engages on these calls (it needs the
-  Privacy bit).
+- **On the air** a stock TYT EP call is a plain voice call: LC `FLCO=0x00 FID=0x00 SVC=0x00` (no Privacy bit), no PI
+  header and no late-entry MI. Its burst-F embedded signalling depends on the Privacy No., not the key: dsd-fme reads
+  its first 11 bits as a DMRA single block (`0x78D` for Privacy No. 1, `0x4AF` for No. 8), but the other 21 of its 32
+  bits are not the standard single-block coding (raw `D637BB7D` for No. 8). OpenTYT sends the standard coding of
+  algorithm 5 / key `0xF0|slot`, which is **not** what stock sends. Nothing on the air names TYT EP, so a slot's
+  algorithm is the internal `DMR_ALG_TYT_EP` (`0xE1`), never read from the air, and the AES path never engages on
+  these calls (it needs the Privacy bit).
 - **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Encrypt TX slot,
   or the global TX key on Inherit) is a TYT EP key, every voice call on that channel that is not a signalled AES/EP
   call is descrambled. A clear call on such a channel comes out garbled, as on a stock radio with privacy on.
@@ -236,12 +240,22 @@ fork's value; the type stock firmware writes for a Universal RC4 key has not bee
   past and future call on that key. Recorded calls replay. Use AES-256 for anything that needs to stay private.
 - `tools/tyt_ep_keystream.py <32 hex>` prints a key's mask, for comparing with captures.
 
-Verified on stock-TYT captures: with key `00..01` every frame's ciphertext XOR plaintext equals the computed mask and the
-audio decodes clear, and the LC and single block are as above. **Still open:** the rest of the key byte order (`00..01`
-only pins the last byte going first; a capture with a mixed key will settle it), whether the single block's key ID
-follows the slot (a Privacy No. 2 capture), whether stock sends silence frames in the clear, data/SMS (TYT EP slots send
-SMS in clear), and the type byte stock firmware writes for a TYT EP key (`0xE1` here is a placeholder). The next step
-is detecting a TYT EP call from its single block, so receive can pick the slot by itself as AES does.
+**Status (2026-12-01).**
+
+- **Verified:** the mask, against stock captures with three keys (`00..01` and two mixed keys, which settles the byte
+  order), by ciphertext XOR plaintext and by the descrambled audio. OpenTYT **receives** a stock TYT's TYT EP calls.
+  OpenTYT's transmitted voice is scrambled exactly as stock's (same mask, frame for frame), and its call tail is
+  scrambled too.
+- **Not working: transmitting to a stock TYT.** A stock radio on the same channel, key and Privacy No. shows the call
+  but plays no audio, while it plays OpenTYT's AES and EP calls (as garble with a TYT EP key, so it is not checking the
+  key). Matching stock's LC, EMBs, embedded LC, late-entry bits and the exact 32 burst-F bits did not change that, nor
+  did the source ID being in its contacts. The call-start headers are the part not yet compared. Until this is fixed,
+  do not rely on TYT EP to reach stock radios.
+- **Test-only build options** used for this (never for real use): `TYT_EP_TX_SB=<11-bit>` and `TYT_EP_TX_SB_RAW=<32-bit>`
+  set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
+  the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
+- **Also open:** the burst-F pattern for each Privacy No., whether stock sends silence frames in the clear, data/SMS
+  (TYT EP slots send SMS in clear), and the key-table type byte stock writes for a TYT EP key (`0xE1` is a placeholder).
 
 **A key's slot number is its key ID on the air.** The PI header and late-entry block carry the slot number, and the
 receiver loads that slot (`ctx_load_key`), accepting the plain and the `0xF_` form. A shared key must be in the same

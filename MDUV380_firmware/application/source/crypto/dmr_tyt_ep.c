@@ -86,8 +86,8 @@ void dmr_tyt_ep_mask(const uint8_t key[DMR_TYT_EP_KEY_BYTES], uint8_t mask[DMR_T
 {
     uint8_t blk[16];
     /* The key's 16 bytes go into AES REVERSED: the last byte written ("...01" -> 0x01) is the first byte
-     * AES sees. dsd-fme does the same (input_register[15 - i] = user_key[i]). Verified on a stock capture
-     * with key 00..01; the full byte order awaits a capture with a mixed key (see BUILD.md "TYT EP"). */
+     * AES sees. dsd-fme does the same (input_register[15 - i] = user_key[i]). Verified on stock captures with
+     * key 00..01 and two mixed keys (BUILD.md "TYT EP"). */
     for (int i = 0; i < 16; i++) { blk[i] = key[15 - i]; }
     dmr_tyt_ep_aes128_encrypt(s_tytEpStaticKey, blk);
     memcpy(mask, blk, DMR_TYT_EP_MASK_BYTES);

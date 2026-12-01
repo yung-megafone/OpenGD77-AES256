@@ -252,10 +252,10 @@ Slots** (section 8) to see what is there.
 | --- | --- | --- |
 | **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** OpenTYT's "EP (RC4)" |
 | **TYT Universal RC4** (the stock TYT firmware's RC4 mode) | 40-bit (10 hex) | **Yes:** the same scheme as MotoTRBO EP; a stock TYT in Universal RC4 and an OpenTYT radio talk to each other |
-| **TYT EP** (the stock TYT firmware's own "Privacy: Enhanced") | 128-bit (32 hex) | **Yes, as "TYT EP":** a different, TYT-specific scheme, and **scrambling, not encryption** (see below) |
+| **TYT EP** (the stock TYT firmware's own "Privacy: Enhanced") | 128-bit (32 hex) | **Partly, as "TYT EP":** OpenTYT receives a stock TYT, but a stock TYT does not yet play OpenTYT's transmissions. A different, TYT-specific scheme, and **scrambling, not encryption** (see below) |
 
-So to talk to a stock TYT radio with RC4, set it to **Universal RC4** and use an EP (RC4) key here; to talk to one in
-TYT's own "Enhanced" mode, use a TYT EP key here.
+So to talk to a stock TYT radio with RC4, set it to **Universal RC4** and use an EP (RC4) key here. A TYT EP key here
+lets OpenTYT **listen** to a stock TYT in its own "Enhanced" mode; talking back to it does not work yet.
 
 **About TYT EP.** Its 128-bit key only picks one fixed 49-bit pattern that every voice frame is XORed with, and the
 recipe is public, so anyone who works out that pattern hears every call on that key. Treat it as keeping casual
@@ -264,10 +264,10 @@ listeners out, not as security; use AES-256 when it matters. It also works diffe
 - Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Encrypt TX to the TYT EP slot
   (or make it the global TX key). That channel then scrambles what it sends and descrambles **every** call it hears,
   so a clear call on it comes out garbled, as on a stock TYT with privacy on. Keep clear traffic on other channels.
-- The key-ID style does not apply: a TYT EP call always announces `0xF0` plus the slot number.
+- The key-ID style does not apply to TYT EP.
 - Encrypted SMS is not available on a TYT EP slot: messages go out in clear.
-- Only one key (`00..01`) has been checked against a stock TYT so far; see BUILD.md, "TYT EP", for what is still being
-  confirmed.
+- **Transmitting to a stock TYT does not work yet:** a stock radio shows an OpenTYT TYT EP call but plays no audio.
+  Receiving from one works, with any key. BUILD.md, "TYT EP", has the details and what is still being worked out.
 
 ### In the app
 
