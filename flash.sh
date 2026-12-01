@@ -11,20 +11,31 @@
 #   (pip install -r MDUV380_firmware/tools/requirements.txt).
 #
 # Usage:  ./flash.sh /path/to/MD9600-CSV2571V5-V26.45.bin [PROFILE]
+#         ./flash.sh --build-only [PROFILE]      # build only: no donor, no radio needed
 #         PROFILE is a build profile from `make profiles` (default: release). The firmware
 #         always includes DMRA AES-256 encrypted voice (TX and RX); see BUILD.md, "Build flags".
 set -euo pipefail
-DONOR="${1:-}"
-PROFILE="${2:-release}"
-if [ -z "$DONOR" ] || [ ! -f "$DONOR" ]; then
-  echo "ERROR: supply the MD-9600 V5 donor firmware (codec source)."
-  echo "usage: $0 /path/to/MD9600-CSV2571V5-V26.45.bin [PROFILE]"
-  exit 1
+BUILD_ONLY=0
+if [ "${1:-}" = "--build-only" ]; then
+  BUILD_ONLY=1
+  DONOR=""
+  PROFILE="${2:-release}"
+else
+  DONOR="${1:-}"
+  PROFILE="${2:-release}"
+  if [ -z "$DONOR" ] || [ ! -f "$DONOR" ]; then
+    echo "ERROR: supply the MD-9600 V5 donor firmware (codec source)."
+    echo "usage: $0 /path/to/MD9600-CSV2571V5-V26.45.bin [PROFILE]"
+    echo "       $0 --build-only [PROFILE]"
+    exit 1
+  fi
+  DONOR="$(realpath "$DONOR")"
 fi
-DONOR="$(realpath "$DONOR")"
 cd "$(dirname "$0")/MDUV380_firmware"
-echo ">> Validating donor ..."
-python3 tools/verify_codec_donor.py "$DONOR" || { echo "Refusing to flash with an invalid donor."; exit 1; }
+if [ "$BUILD_ONLY" = 0 ]; then
+  echo ">> Validating donor ..."
+  python3 tools/verify_codec_donor.py "$DONOR" || { echo "Refusing to flash with an invalid donor."; exit 1; }
+fi
 # Make only rebuilds a file when its source changes, not when the build flags do, so switching
 # profiles over an old build/ links a mix of old and new objects. Record what build/ was built
 # with and start from scratch whenever that changes.
@@ -37,6 +48,10 @@ fi
 echo ">> Building firmware (PROFILE=$PROFILE) ..."
 make -j"$(nproc)" PROFILE="$PROFILE"
 printf '%s\n' "$WANT_FLAGS" > "$BUILD_STAMP"
+if [ "$BUILD_ONLY" = 1 ]; then
+  echo ">> Built build/openuv380-10w.bin (PROFILE=$PROFILE). Not flashed (--build-only)."
+  exit 0
+fi
 echo ">> Flashing (radio must be in DFU/bootloader mode) ..."
 python3 tools/opengd77_stm32_firmware_loader.py -s "$DONOR" -f build/openuv380-10w.bin -m MD-UV380
 
