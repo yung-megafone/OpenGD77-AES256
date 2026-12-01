@@ -30,6 +30,22 @@ def service(radio, logged, monkeypatch):
     return keys.KeyService(keys.Target.simulated_radio(radio), log=lambda d, t: logged.append((d, t)))
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _qt_session_teardown():
+    """At the end of the run, delete every top-level widget the tests left (a KeysTab made on its own, a dialog)
+    while QApplication is alive, so interpreter shutdown never destroys a widget after the application."""
+    yield
+    try:
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return
+    if QApplication.instance() is not None:
+        import gc
+        from opentyt_cps.ui.app import dispose_all
+        dispose_all()
+        gc.collect()
+
+
 def dispose(win):
     """Close a window and delete its Qt objects now, while QApplication is alive.
 
