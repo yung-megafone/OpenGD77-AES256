@@ -314,3 +314,24 @@ radio (it only compares a 16-bit check value) whatever this flag is set to.
 **Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
 accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
 tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
+
+**Which key a channel transmits with.** Each DMR channel has an **Encrypt TX** setting (Menu > Channel Details):
+
+| Encrypt TX | The channel transmits with |
+|---|---|
+| Inherit (default) | the **global TX key** |
+| Key 1..15 | that key slot, whatever the global TX key is |
+| Off | nothing: always clear |
+
+The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Crypto Keys > Global TX key, or with
+"Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
+but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
+different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Encrypt TX set to its slot.
+Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
+and when it joins a call part-way through it tries the channel's own TX key first.
+
+Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
+the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
+channel pointing at an empty key slot transmits in clear rather than garbled. The radio has no USB command that reports
+the global TX key, so the GUI shows only the one it set itself during the session; the radio's Crypto Keys menu
+shows the current one.

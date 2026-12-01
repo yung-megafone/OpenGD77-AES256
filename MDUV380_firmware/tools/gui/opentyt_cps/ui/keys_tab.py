@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""The Keys tab: the 15 key slots (what `aes_key_tool.py --show` prints) and per-slot write / verify / style / TX.
+"""The Keys tab: the 15 key slots (what `aes_key_tool.py --show` prints) and per-slot write / verify / style, and the global TX key.
 
 Key text lives only in the masked field and is cleared after a verified write; the console and log get the
 command with the key replaced by its length, and the radio's 16-bit check values.
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QForm
 from ..core import keys
 from . import theme
 
-COLUMNS = ["Slot", "Algorithm", "Flash check", "RAM check", "Key-ID style", "TX"]
+COLUMNS = ["Slot", "Algorithm", "Flash check", "RAM check", "Key-ID style", "Global TX"]
 STYLE_TIPS = {
     keys.STYLE_AUTO: "AES-256 keys send 0xF0|id (the TYT scheme), EP keys send the plain id (the default)",
     keys.STYLE_PLAIN: "send the bare id 1..15",
@@ -60,7 +60,8 @@ class KeysTab(QWidget):
 
         self.table = QTableWidget(keys.SLOT_MAX, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.horizontalHeaderItem(5).setToolTip("The TX key this tool selected in this session. The radio "
+        self.table.horizontalHeaderItem(5).setToolTip("The global TX key this tool selected in this session: the key "
+                                                      "channels set to Encrypt TX: Inherit transmit with. The radio "
                                                       "has no command to report it, so it is blank until set here.")
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
@@ -74,7 +75,9 @@ class KeysTab(QWidget):
         self.table.itemSelectionChanged.connect(self._slot_selected)
         ll.addWidget(self.table, 1)
         note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
-                      "(RAM). TX shows the key selected from here this session; the radio cannot report it.")
+                      "(RAM). Global TX is the key for channels whose Encrypt TX is Inherit; a channel set to a key "
+                      "slot or Off overrides it. It shows the key selected from here this session; the radio "
+                      "cannot report it.")
         note.setObjectName("Hint")
         note.setWordWrap(True)
         ll.addWidget(note)
@@ -146,11 +149,13 @@ class KeysTab(QWidget):
 
         b2 = QHBoxLayout()
         b2.setSpacing(6)
-        self.tx_btn = QPushButton("Transmit With This Key")
-        self.tx_btn.setToolTip("Select this slot as the TX key (aes_key_tool.py --tx-key N)")
+        self.tx_btn = QPushButton("Set as Global TX Key")
+        self.tx_btn.setToolTip("Channels set to Encrypt TX: Inherit transmit with this slot (aes_key_tool.py --tx-key N). "
+                               "Channels set to a key slot or Off are not affected.")
         self.tx_btn.clicked.connect(lambda: self.set_tx(self.current_slot()))
-        self.tx_off_btn = QPushButton("Encrypted TX Off")
-        self.tx_off_btn.setToolTip("aes_key_tool.py --tx-key 0")
+        self.tx_off_btn = QPushButton("Global TX Key Off")
+        self.tx_off_btn.setToolTip("Channels set to Encrypt TX: Inherit transmit in clear (aes_key_tool.py --tx-key 0). "
+                                   "Channels set to a key slot still encrypt.")
         self.tx_off_btn.clicked.connect(lambda: self.set_tx(0))
         b2.addWidget(self.tx_btn)
         b2.addWidget(self.tx_off_btn)
@@ -269,7 +274,7 @@ class KeysTab(QWidget):
                     it.setToolTip("The copy in use differs from the copy in flash")
                 if col == 5 and vals[5]:
                     it.setForeground(QColor(p.accent_strong))
-                    it.setToolTip("Selected as the TX key from this tool")
+                    it.setToolTip("Selected as the global TX key from this tool")
                 self.table.setItem(row, col, it)
 
     def _slot_selected(self):
@@ -437,7 +442,7 @@ class KeysTab(QWidget):
         if slot:
             c = self.slots.get(slot)
             if c is not None and not keys.occupied(c):
-                r = QMessageBox.question(self, "Empty slot", "Slot %d holds no key. Transmit with it anyway?" % slot)
+                r = QMessageBox.question(self, "Empty slot", "Slot %d holds no key. Channels set to Inherit would transmit in clear. Make it the global TX key anyway?" % slot)
                 if r != QMessageBox.StandardButton.Yes:
                     return
         svc = self._target()
@@ -449,12 +454,13 @@ class KeysTab(QWidget):
             sel = self.current_slot()
             self._fill_table()
             self.table.selectRow(sel - 1)
-            line = "TX key set to %d (%s)." % (slot, "encrypted TX off" if slot == 0 else "encrypted TX on")
+            line = ("Global TX key set to %d." % slot if slot else
+                    "Global TX key off: channels set to Inherit transmit in clear.")
             self._show_result([line], "ok")
             self.win.bus.log("ok", line)
             self.win.set_status(line, "ok")
 
-        self.win.jobs.radio(svc.set_tx_key, slot, on_done=done, on_error=lambda e: self._fail("Selecting the TX key", e))
+        self.win.jobs.radio(svc.set_tx_key, slot, on_done=done, on_error=lambda e: self._fail("Setting the global TX key", e))
 
 
 def _html(s):

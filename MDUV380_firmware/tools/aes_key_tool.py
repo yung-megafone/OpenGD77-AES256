@@ -5,13 +5,17 @@
   python3 aes_key_tool.py --ep-key <10 hex> [--keyid 1]    # Motorola Enhanced Privacy (RC4, 40-bit) key
   python3 aes_key_tool.py ... --style auto|plain|tyt       # how this key's ID is signalled on the air (see below)
   python3 aes_key_tool.py --keyid 3 --style plain          # change only the style of a slot that already holds a key
-  python3 aes_key_tool.py --tx-key <id>                    # select the key to transmit with (0 = enc TX off)
+  python3 aes_key_tool.py --tx-key <id>                    # set the global TX key (0 = off), see below
   python3 aes_key_tool.py --show                           # kind + check value of every slot (no key bytes)
   python3 aes_key_tool.py ... [--port COM4] [-v]
 
 Key-ID style (what the radio puts in the PI header / late-entry block when it TRANSMITS with this key; it always
 ACCEPTS either form): auto = AES-256 keys send 0xF0|id (the TYT scheme), EP keys send the plain id (the default,
 and what this fork is tuned for); plain = the bare id 1..15; tyt = 0xF0|id.
+
+Global TX key (--tx-key): the key a channel transmits with when its Encrypt TX setting (channel details) is
+Inherit. A channel set to Key 1..15 always uses that slot, and one set to Off always transmits in clear, whatever
+the global TX key is. 0 turns the global TX key off, so Inherit channels transmit in clear.
 
 After a write the tool asks the radio for a check of the slot (CPS 0x8D: 16 bits of CRC-32 over the key
 bytes, for the copy in SPI flash and the copy in RAM) and compares it with the key it sent. It exits 1 when
@@ -113,7 +117,7 @@ def describe(payload):
         SUB_SET_EP_KEY: "write EP key, slot %s" % arg,
         SUB_KEY_CHECK: "key check, slot %s" % arg,
         SUB_SET_STYLE: "set key-ID style, slot %s" % arg,
-        SUB_SET_TX_KEY: "select TX key %s" % arg,
+        SUB_SET_TX_KEY: "set global TX key %s" % arg,
     }.get(sub, "sub-command 0x%02x" % sub)
 
 
@@ -171,7 +175,7 @@ class Radio:
             raise KeyToolError("the radio could not store the style (reply 0x%02x): its flash write failed" % r[0])
 
     def set_tx_key(self, keyid):
-        """Select the slot to transmit with (0 = encrypted TX off)."""
+        """Set the global TX key: the slot channels set to Encrypt TX: Inherit use (0 = off)."""
         rr = self.xfer(bytes([CMD, SUB_SET_TX_KEY, keyid]), want=1)
         if rr[:1] != bytes([CMD]):
             raise KeyToolError("the radio refused the TX key change (reply %s)" % (rr.hex() or "nothing"))
@@ -269,7 +273,7 @@ def main():
     ap.add_argument("--ep-key", dest="epkey", help="Enhanced Privacy (RC4) key, 10 hex chars")
     ap.add_argument("--keyid", type=int, default=1, help="key slot 1..15 (default 1)")
     ap.add_argument("--style", choices=sorted(STYLES), default=None, help="how the key ID is signalled when transmitting with this key (default: leave unchanged)")
-    ap.add_argument("--tx-key", dest="txkey", type=int, default=None, help="key slot to transmit with (0 = encrypted TX off)")
+    ap.add_argument("--tx-key", dest="txkey", type=int, default=None, help="global TX key: the slot channels set to Encrypt TX: Inherit transmit with (0 = off)")
     ap.add_argument("--show", action="store_true", help="list every slot's kind and check value")
     ap.add_argument("--port", default=None, help="serial port (auto-detects USB 1fc9:0094)")
     ap.add_argument("-v", "--verbose", action="store_true", help="print the raw bytes exchanged")

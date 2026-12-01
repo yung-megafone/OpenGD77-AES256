@@ -14,7 +14,8 @@ MDUV380_firmware/tools/gui/.venv/bin/python MDUV380_firmware/tools/gui/run_gui.p
 - write an AES-256 key (64 hex) or an EP key (10 hex), with its key-ID style (Auto, Plain or 0xF_)
 - verify a typed key against the slot
 - change only the slot's style
-- select the TX key
+- set the global TX key: what channels set to Encrypt TX: Inherit transmit with. A channel set to its own key slot
+  or to Off ignores it; BUILD.md, "Which key a channel transmits with", has the details
 
 It asks before overwriting a slot that already holds a key. The radio must be in normal mode (USB `1fc9:0094`).
 
