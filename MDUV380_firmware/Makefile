@@ -150,6 +150,11 @@ endif
 ifeq ($(TYT_EP_TX_CLEAR),1)
 ENABLED_FLAGS += TYT_EP_TX_CLEAR
 endif
+# TYT EP experiment: the RAW 32 bits written into the burst-F EMB signalling of a TYT EP call (as captured with
+# dsd-fme -c, e.g. TYT_EP_TX_SB_RAW=0xD637BB7D), instead of a coded single block. Overrides TYT_EP_TX_SB.
+ifneq ($(TYT_EP_TX_SB_RAW),)
+ENABLED_FLAGS += TYT_EP_TX_SB_RAW=$(TYT_EP_TX_SB_RAW)
+endif
 DEFS += $(addprefix -D,$(ENABLED_FLAGS))
 
 # RAM headroom floors, checked after every link (see the size report; 134697852 = 0x0807537C,
