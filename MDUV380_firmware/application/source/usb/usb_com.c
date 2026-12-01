@@ -1723,42 +1723,69 @@ static void cpsHandleCommand(void)
 		case 0x80: // SUB set AES key: [2]=keyId, [3..34]=32-byte key (persistent flash store)
 			// dmrAesStoreKey writes flash (SPI_Flash_write -> osDelay), which must NOT run inside
 			// the CPS TASK_LOCK_WRITE critical section. Bracket with unlock/lock like the 'X' write.
-			TASK_UNLOCK_WRITE();
-			dmrAesStoreKey(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
-			TASK_LOCK_WRITE();
-			usbComSendBuf[0] = com_requestbuffer[0];
-			hasToReply = true;
-			replyLength = 1;
-			break;
+			// Reply = the command byte on success, '-' when nothing was stored. `return`, not `break`:
+			// the generic '-' reply after the switch would overwrite this one.
+			{
+				TASK_UNLOCK_WRITE();
+				int stored = dmrAesStoreKey(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
+				TASK_LOCK_WRITE();
+				usbComSendBuf[0] = stored ? com_requestbuffer[0] : '-';
+				hasToReply = true;
+				replyLength = 1;
+			}
+			return;
 		case 0x87: // SUB set Enhanced Privacy (RC4) key: [2]=keyId, [3..7]=5-byte key (persistent flash store)
-			// Same slot table and same flash-write constraint as 0x80 (see above).
-			TASK_UNLOCK_WRITE();
-			dmrAesStoreKeyEp(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
-			TASK_LOCK_WRITE();
-			usbComSendBuf[0] = com_requestbuffer[0];
-			hasToReply = true;
-			replyLength = 1;
-			break;
+			// Same slot table, flash-write constraint and reply rule as 0x80.
+			{
+				TASK_UNLOCK_WRITE();
+				int stored = dmrAesStoreKeyEp(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
+				TASK_LOCK_WRITE();
+				usbComSendBuf[0] = stored ? com_requestbuffer[0] : '-';
+				hasToReply = true;
+				replyLength = 1;
+			}
+			return;
 		case 0x8C: // SUB load Enhanced Privacy (RC4) key into RAM only (bench): [2]=keyId, [3..7]=5-byte key
 			dmrAesSetKeyRamEp(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
 			usbComSendBuf[0] = com_requestbuffer[0];
 			hasToReply = true;
 			replyLength = 1;
-			break;
-		case 0x81: // SUB select TX key: [2]=keyId (0 = encrypted TX off) (persistent flash store)
-			TASK_UNLOCK_WRITE();
-			dmrAesSetTxKeyId(com_requestbuffer[2]);
-			TASK_LOCK_WRITE();
+			return;
+		case 0x8E: // SUB set a key's wire key-ID style: [2]=keyId, [3]=style (0 auto, 1 plain, 2 0xF_/TYT) (persistent)
+			{
+				TASK_UNLOCK_WRITE();
+				int stored = dmrAesSetKeyStyle(com_requestbuffer[2], com_requestbuffer[3]);   // key-table entry, no custom-data region needed
+				TASK_LOCK_WRITE();
+				usbComSendBuf[0] = stored ? com_requestbuffer[0] : '-';
+				hasToReply = true;
+				replyLength = 1;
+			}
+			return;
+		case 0x8D: // DIAGNOSTIC: key check for slot [2] -> [cmd, len_hi, len_lo, kindFlash, chkFlash(2), kindRam, chkRam(2), style]
+			// Lets the host loader verify a write: the check is 16 bits of CRC-32 over the key bytes, never the key.
+			dmrAesKeyCheck(com_requestbuffer[2], (uint8_t *)&usbComSendBuf[3]);
 			usbComSendBuf[0] = com_requestbuffer[0];
+			usbComSendBuf[1] = 0;
+			usbComSendBuf[2] = 7;
 			hasToReply = true;
-			replyLength = 1;
-			break;
+			replyLength = 10;
+			return;
+		case 0x81: // SUB select TX key: [2]=keyId (0 = encrypted TX off) (persistent flash store)
+			{
+				TASK_UNLOCK_WRITE();
+				int stored = (com_requestbuffer[2] < DMR_AES_MAX_KEYS) && dmrAesSetTxKeyId(com_requestbuffer[2]);   // key-table flag, no custom-data region needed
+				TASK_LOCK_WRITE();
+				usbComSendBuf[0] = stored ? com_requestbuffer[0] : '-';
+				hasToReply = true;
+				replyLength = 1;
+			}
+			return;
 		case 0x86: // SUB load AES key into RAM only (bench): [2]=keyId, [3..34]=32-byte key
 			dmrAesSetKeyRam(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
 			usbComSendBuf[0] = com_requestbuffer[0];
 			hasToReply = true;
 			replyLength = 1;
-			break;
+			return;
 		case 0x8A: // DIAG: read HX8353E display register [2]=cmd [3]=count [4]=pullUp -> [cmd, count, bytes...]
 			{          // display self-test: probes whether the LCD controller responds
 				int cnt = com_requestbuffer[3];
@@ -1822,7 +1849,7 @@ static void cpsHandleCommand(void)
 				hasToReply = true;
 				replyLength = 1;
 			}
-			break;
+			return; // bypass the trailing generic '-' reply
 		case 0x83: // SUB get per-channel AES key: [2..3]=channel index (LE) -> [cmd, encrypt, flags]
 			{          // flags bit0 = optional-DMRID flag set (encrypt byte holds the DMR ID, not a key)
 				int chIdx = com_requestbuffer[2] | (com_requestbuffer[3] << 8);
