@@ -76,10 +76,11 @@ class Runner:
     """Run one command, streaming its output line by line. Call cancel() from any thread."""
 
     def __init__(self, argv, cwd, env, on_line, on_progress=None, total_bytes=None):
-        """`total_bytes()`: the size of the image being downloaded, read when the first block starts (flash.sh
-        builds it first). With it, progress is the whole download; without it, the current block."""
+        """`on_progress(overall, block, addr)`: percent of the whole download (-1 when unknown), percent of the
+        current block, and the block's flash address. `total_bytes()`: the size of the image being downloaded,
+        read when the first block starts (flash.sh builds it first); without it the overall figure is -1."""
         self.argv, self.cwd, self.env = argv, cwd, env
-        self.on_line, self.on_progress = on_line, on_progress or (lambda pct: None)
+        self.on_line, self.on_progress = on_line, on_progress or (lambda overall, block, addr: None)
         self.total_bytes = total_bytes
         self.proc = None
         self.cancelled = threading.Event()
@@ -112,10 +113,8 @@ class Runner:
             except (OSError, ValueError, TypeError):
                 self._total = 0
         self._blocks[addr] = size * pct // 100
-        if self._total > 0:
-            self.on_progress(min(100, sum(self._blocks.values()) * 100 // self._total))
-        else:
-            self.on_progress(pct)
+        overall = min(100, sum(self._blocks.values()) * 100 // self._total) if self._total > 0 else -1
+        self.on_progress(overall, pct, addr)
         if pct == 100 and addr not in self._done:
             self._done.add(addr)
             self.on_line("out", "%s0x%08x  %7d bytes written" % (m.group("prefix"), addr, size))

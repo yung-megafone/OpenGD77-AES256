@@ -31,7 +31,7 @@ MODE_HELP = {
 
 
 class FirmwareTab(QWidget):
-    progress = Signal(int)
+    progress = Signal(int, int, int)       # overall % (-1 unknown), block %, block address
 
     def __init__(self, win):
         super().__init__()
@@ -160,12 +160,24 @@ class FirmwareTab(QWidget):
         row2.addWidget(fg, 1)
         lay.addLayout(row2, 1)
 
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setFormat("DFU download %p%")
-        self.bar.setTextVisible(True)
-        self.bar.hide()
-        lay.addWidget(self.bar)
+        self.bars = QWidget()
+        bars = QGridLayout(self.bars)
+        bars.setContentsMargins(0, 0, 0, 0)
+        bars.setHorizontalSpacing(8)
+        bars.setVerticalSpacing(4)
+        self.block_label = QLabel("Block:")
+        self.block_bar = QProgressBar()
+        self.total_label = QLabel("Whole flash:")
+        self.total_bar = QProgressBar()
+        for row, (label, bar) in enumerate(((self.block_label, self.block_bar), (self.total_label, self.total_bar))):
+            bar.setRange(0, 100)
+            bar.setFormat("%p%")
+            bar.setTextVisible(True)
+            bars.addWidget(label, row, 0)
+            bars.addWidget(bar, row, 1)
+        bars.setColumnStretch(1, 1)
+        self.bars.hide()
+        lay.addWidget(self.bars)
 
         self.progress.connect(self._progress)
         win.mode_changed.connect(lambda m: self._update())
@@ -307,9 +319,15 @@ class FirmwareTab(QWidget):
                                              "Ready to flash with profile %s." % self.profile.currentText()))
         self.flash_reason.setStyleSheet("color: %s;" % (theme.status_color("ok") if reason is None else theme.PALETTE.text_dim))
 
-    def _progress(self, pct):
-        self.bar.show()
-        self.bar.setValue(pct)
+    def _progress(self, overall, block, addr):
+        self.bars.show()
+        self.block_label.setText("Block 0x%08X:" % addr)
+        self.block_bar.setValue(block)
+        known = overall >= 0
+        self.total_label.setVisible(known)
+        self.total_bar.setVisible(known)
+        if known:
+            self.total_bar.setValue(overall)
 
     # -- actions -----------------------------------------------------------------------------------
     def _run(self, task, argv, label):
@@ -317,8 +335,10 @@ class FirmwareTab(QWidget):
         total = (lambda: os.path.getsize(paths.BUILD_BIN)) if task == "flash" else None
         self.runner = firmware.Runner(argv, paths.REPO_DIR, env, self.win.bus.log, self.progress.emit, total)
         self.task = task
-        self.bar.setValue(0)
-        self.bar.setVisible(task == "flash")
+        self.block_bar.setValue(0)
+        self.total_bar.setValue(0)
+        self.block_label.setText("Block:")
+        self.bars.setVisible(task == "flash")
         self.win.set_status("%s ..." % label)
 
         def done(code):

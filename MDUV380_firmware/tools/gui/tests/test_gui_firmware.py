@@ -127,3 +127,12 @@ def test_donor_path_only_in_settings(qapp, win, tmp_path):
     pump(qapp, win)
     assert win.settings.value("donor") == str(p)
     assert sorted(os.listdir(tmp_path)) == ["d.bin", "s.ini"]   # nothing copied next to it
+
+
+def test_two_progress_bars(qapp, win):
+    t = tab(win)
+    t._progress(37, 80, 0x08020000)
+    assert t.bars.isVisibleTo(t) and t.block_bar.value() == 80 and t.total_bar.value() == 37
+    assert t.block_label.text() == "Block 0x08020000:"
+    t._progress(-1, 10, 0x0800C000)                  # no total known: only the block bar
+    assert not t.total_bar.isVisibleTo(t) and t.block_bar.value() == 10
