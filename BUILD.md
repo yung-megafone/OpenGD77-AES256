@@ -210,7 +210,8 @@ firmware, and tools that read the whole SPI flash (CHIRP) carry them.
 
 **Enhanced Privacy naming.** This firmware's EP is MotoTRBO Enhanced Privacy (RC4, 40-bit key), the same scheme
 the stock TYT firmware calls **Universal RC4**; a stock TYT in Universal RC4 interoperates with it. The stock
-firmware's own **TYT EP** mode is a different scheme with a 32-bit key and is not implemented. The `0x21` key-table
+firmware's own **TYT EP** mode is a different scheme with a 128-bit key (16 bytes, 32 hex characters, the
+size of an AES-128 key) and is not implemented. The `0x21` key-table
 type for EP slots is this fork's value; the type stock firmware writes for a Universal RC4 key has not been read
 from a radio yet.
 
