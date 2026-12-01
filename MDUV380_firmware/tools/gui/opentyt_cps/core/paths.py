@@ -32,3 +32,8 @@ def key_tool():
 def fake_radio():
     """tests/fake_radio.py: the simulated radio."""
     return _import_from(TESTS_DIR, "fake_radio")
+
+
+def stock_key_table():
+    """tools/stock_key_table.py: the radio's key table in SPI flash."""
+    return _import_from(TOOLS_DIR, "stock_key_table")

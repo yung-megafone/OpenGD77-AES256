@@ -28,3 +28,16 @@ def logged():
 def service(radio, logged, monkeypatch):
     monkeypatch.setattr(keys.kt.time, "sleep", lambda s: None)   # skip the CPS screen settle delay
     return keys.KeyService(keys.Target.simulated_radio(radio), log=lambda d, t: logged.append((d, t)))
+
+
+def dispose(win):
+    """Close a window and delete its Qt objects now, while QApplication is alive.
+
+    A failing test's traceback keeps Python wrappers of the window's widgets until pytest exits; if the C++
+    objects were still alive then, Qt would destroy them after QApplication and the process would segfault,
+    hiding the failure report. Deleted here, those wrappers just point at nothing."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    win.close()
+    win.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()

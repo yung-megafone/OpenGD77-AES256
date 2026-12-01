@@ -12,6 +12,7 @@ from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
 from opentyt_cps.core import keys  # noqa: E402
+from conftest import dispose  # noqa: E402
 from opentyt_cps.ui import app as A  # noqa: E402
 from opentyt_cps.ui.keys_tab import KeysTab  # noqa: E402
 
@@ -34,7 +35,7 @@ def win(qapp, tmp_path, monkeypatch):
     pump(qapp, w)
     yield w
     pump(qapp, w)
-    w.close()
+    dispose(w)
 
 
 def pump(qapp, win, rounds=30):
@@ -212,20 +213,72 @@ def test_typed_key_is_kept_on_algorithm_change(qapp, win, monkeypatch):
     assert t.key_edit.text() == "ab" * 32
 
 
-def test_unrecorded_generated_key_asks_before_writing(qapp, win, monkeypatch):
+def test_generated_key_writes_without_a_dialog(qapp, win, monkeypatch):
     t = tab(win)
     t.table.selectRow(10)
     t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
     t.generate()
+    key = t.key_edit.text()
     asked = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: asked.append(a[1]) or QMessageBox.StandardButton.Cancel)
     t.write_key()
     pump(qapp, win)
-    assert asked == ["Key not recorded"] and 11 not in win.sim_radio.flash
-    t.reveal.setChecked(True)                                           # seen: no question, writes and verifies
-    assert "Keep a copy" in t.key_hint.text()
-    key = t.key_edit.text()
-    t.write_key()
-    pump(qapp, win)
-    assert asked == ["Key not recorded"]
+    assert asked == []                                                  # empty slot, no questions
     assert win.sim_radio.flash[11] == (keys.KIND_AES, bytes.fromhex(key))
+    assert "Reveal Key" in t.key_hint.text() or t.key_edit.text() == ""
+
+
+def test_read_all_shows_the_radios_global_tx_key(qapp, win):
+    t = tab(win)
+    win.sim_radio.handle(bytes([0x43, 0x80, 4]) + bytes.fromhex(AES))
+    win.sim_radio.handle(bytes([0x43, 0x81, 4]))                       # set behind the GUI's back
+    t.read_all()
+    pump(qapp, win)
+    assert t.tx_key == 4 and t.table.item(3, 5).text() == "\u25cf"
+    assert "Global TX key: slot 4" in t.read_note.text()
+
+
+def test_reveal_key_asks_then_fills_the_field_and_never_logs(qapp, win, monkeypatch):
+    t = tab(win)
+    win.sim_radio.handle(bytes([0x43, 0x87, 6]) + bytes.fromhex(EP))
+    win.sim_radio.handle(bytes([0x43, 0x8E, 6, 1]))
+    t.read_all()
+    pump(qapp, win)
+    t.table.selectRow(5)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    t.reveal_key()
+    pump(qapp, win)
+    big_reads = [p for p in win.sim_radio.commands if p[:1] == b"R" and int.from_bytes(p[6:8], "big") > 1]
+    assert t.key_edit.text() == "" and big_reads == []          # declined: only the 1-byte TX flags were read
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    t.reveal_key()
+    pump(qapp, win)
+    assert t.key_edit.text() == EP and t.current_kind() == keys.KIND_EP
+    assert t.style_group.checkedId() == keys.STYLE_PLAIN
+    assert t.key_edit.echoMode() == t.key_edit.EchoMode.Normal
+    assert "read from flash" in t.result.text() and "MISMATCH" not in t.result.text()
+    console = win.console.text().lower().replace(" ", "")
+    assert EP not in console and "flashdatahidden" in console
+
+
+def test_reveal_shows_a_corrupted_store(qapp, win, monkeypatch):
+    t = tab(win)
+    win.sim_radio.behaviour = "wrongbytes"
+    win.sim_radio.handle(bytes([0x43, 0x80, 8]) + bytes.fromhex(AES))
+    win.sim_radio.behaviour = "ok"
+    t.read_all()
+    pump(qapp, win)
+    t.table.selectRow(7)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    t.reveal_key()
+    pump(qapp, win)
+    assert t.key_edit.text() != AES and len(t.key_edit.text()) == 64     # what the radio really holds
+
+
+def test_reveal_empty_slot_reads_nothing(qapp, win):
+    t = tab(win)
+    t.table.selectRow(13)
+    t.reveal_key()
+    pump(qapp, win)
+    assert "holds no key" in t.result.text()
+    assert not any(p[:1] == b"R" and len(p) > 7 and int.from_bytes(p[6:8], "big") > 1 for p in win.sim_radio.commands)

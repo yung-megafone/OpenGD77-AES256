@@ -61,6 +61,8 @@ LIBRARIES = [
     Library("PyUSB", "DFU detection, the firmware loader", "BSD-3-Clause", "https://github.com/pyusb/pyusb"),
     Library("libusb-package", "bundled libusb for PyUSB", "Apache-2.0 (libusb itself: LGPL-2.1-or-later)",
             "https://github.com/pyocd/libusb-package"),
+    Library("cryptography", "Reveal Key: unwrapping the radio's key table", "Apache-2.0 OR BSD-3-Clause",
+            "https://github.com/pyca/cryptography"),
     Library("Python", "runtime", "PSF-2.0", "https://www.python.org/"),
     Library("pytest", "tests only", "MIT", "https://pytest.org/"),
 ]

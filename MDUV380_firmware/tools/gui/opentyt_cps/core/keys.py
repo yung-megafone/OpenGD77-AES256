@@ -11,6 +11,7 @@ from collections import namedtuple
 from . import paths
 
 kt = paths.key_tool()
+skt = paths.stock_key_table()
 
 KIND_EMPTY, KIND_AES, KIND_EP = kt.KIND_EMPTY, kt.KIND_AES, kt.KIND_EP
 KINDS = kt.KINDS
@@ -24,6 +25,8 @@ SlotCheck = kt.SlotCheck
 VerifyResult = kt.VerifyResult
 KeyToolError = kt.KeyToolError
 KeyFormatError = kt.KeyFormatError
+TableError = skt.TableError
+StoredKey = skt.StoredKey
 
 PortInfo = namedtuple("PortInfo", "device description is_radio")
 
@@ -97,8 +100,8 @@ class KeyService:
         port = "<simulated>" if self.target.simulated else self.target.port
         self.log("cmd", "aes_key_tool.py --port %s %s" % (port, " ".join(args)))
 
-    def _session(self):
-        return kt.session(self.target.port, log=self.log, serial_module=self.target.serial_module)
+    def _session(self, open_cps=True):
+        return kt.session(self.target.port, log=self.log, serial_module=self.target.serial_module, open_cps=open_cps)
 
     def read_all(self):
         """-> 15 SlotChecks (slots 1..15), as --show."""
@@ -136,6 +139,22 @@ class KeyService:
         self._cli("--keyid", str(slot), "--style", STYLE_CLI[style])
         with self._session() as r:
             return kt.set_style_checked(r, slot, style)
+
+    def read_global_tx(self):
+        """The slot flagged as the global TX key in the radio's key table (0 = none). Reads only the flag bytes."""
+        self.log("cmd", "read the global TX flag of each key-table entry (no key bytes)")
+        with self._session(open_cps=False) as r:
+            return skt.read_global_tx(r)
+
+    def reveal(self, slot):
+        """Read the key table from the radio's SPI flash and return slot's StoredKey, key bytes included.
+
+        The key bytes go only to the caller: the log shows the read command and a masked reply."""
+        kt.check_slot(slot)
+        consts = skt.wrap_constants()               # before touching the radio: fail early if unreadable
+        self.log("cmd", "read the key table from SPI flash to reveal slot %d (key bytes not logged)" % slot)
+        with self._session() as r:
+            return skt.read_table(r, consts)[slot - SLOT_MIN]
 
     def set_tx_key(self, slot):
         if not 0 <= slot <= SLOT_MAX:

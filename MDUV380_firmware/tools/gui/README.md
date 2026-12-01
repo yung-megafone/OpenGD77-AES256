@@ -13,7 +13,8 @@ MDUV380_firmware/tools/gui/.venv/bin/python MDUV380_firmware/tools/gui/run_gui.p
 **Keys tab.** Shows all 15 key slots, as `aes_key_tool.py --show` prints them. For the selected slot you can:
 - write an AES-256 key (64 hex) or an EP key (10 hex), with its key-ID style (Auto, Plain or 0xF_)
 - generate a random key for the chosen algorithm (64 hex for AES-256, 10 hex for EP), from the OS's secure random source.
-  Press Show and keep a copy before writing it: the radio never returns keys over USB
+  Press Show and keep a copy for the other radios that need it
+- reveal a slot's key: read it back from the radio's flash into the key field (asks first; never logged)
 - verify a typed key against the slot
 - change only the slot's style
 - set the global TX key: what channels set to Encrypt TX: Inherit transmit with. A channel set to its own key slot

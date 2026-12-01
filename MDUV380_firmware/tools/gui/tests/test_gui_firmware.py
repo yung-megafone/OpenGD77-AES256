@@ -13,6 +13,7 @@ from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
 from opentyt_cps.core import donor, firmware  # noqa: E402
+from conftest import dispose  # noqa: E402
 from opentyt_cps.ui import app as A  # noqa: E402
 from opentyt_cps.ui.firmware_tab import FirmwareTab  # noqa: E402
 
@@ -35,7 +36,7 @@ def win(qapp, tmp_path):
     pump(qapp, w)
     yield w
     pump(qapp, w)
-    w.close()
+    dispose(w)
 
 
 def tab(win):

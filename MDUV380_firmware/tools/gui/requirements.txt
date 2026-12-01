@@ -3,5 +3,6 @@ PySide6>=6.6
 pyserial>=3.5
 pyusb>=1.2
 libusb-package>=1.0
+cryptography>=41        # Reveal Key
 # tests only
 pytest>=7

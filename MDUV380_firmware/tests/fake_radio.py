@@ -5,7 +5,8 @@
 It answers the key commands the way the firmware's cpsHandleCommand does (usb_com.c): 0x80/0x87 store a key
 and echo 'C' (or '-' when nothing was stored), 0x8E sets a slot's key-ID style, 0x81 selects the TX key,
 0x8D returns [C, 0, 7, kindFlash, chkFlash(2), kindRam, chkRam(2), style] with the check being 16 bits of
-CRC-32 over the key bytes. `behaviour` picks a failure to reproduce:
+CRC-32 over the key bytes. 'R' area 1 reads SPI flash, where the key table is laid out as the firmware stores
+it (tools/stock_key_table.py; needs the cryptography package). `behaviour` picks a failure to reproduce:
 
   ok          a healthy radio
   refuse      every write is refused ('-'): nothing is stored
@@ -16,6 +17,8 @@ CRC-32 over the key bytes. `behaviour` picks a failure to reproduce:
     radio = FakeRadio()
     serial_module = radio.serial_module()       # a stand-in for `import serial`, for aes_key_tool.session()
 """
+import os
+import sys
 import threading
 import time
 import types
@@ -49,7 +52,11 @@ class FakeRadio:
         with self.lock:
             self.commands.append(bytes(p))
             mode = self.behaviour
-            if mode == "silent" or len(p) < 2 or p[0] != CMD:
+            if mode == "silent":
+                return b""
+            if p[:1] == b"R" and len(p) >= 8:
+                return self._read(p[1], int.from_bytes(p[2:6], "big"), int.from_bytes(p[6:8], "big"))
+            if len(p) < 2 or p[0] != CMD:
                 return b""
             sub = p[1]
             if sub in (0x80, 0x87):
@@ -79,6 +86,24 @@ class FakeRadio:
             if sub in (0, 5):
                 return b"-"
             return b"-"
+
+    def _read(self, area, addr, n):
+        """CPS 'R': area 1 is SPI flash. Unwritten flash reads 0xFF; the key table holds what was stored."""
+        if area != 1 or not 0 < n <= 1533:
+            return b"-"
+        skt = _stock_key_table()
+        consts = skt.wrap_constants()
+        data = bytearray(b"\xff" * n)
+        for slot in range(SLOT_MIN, SLOT_MAX + 1):
+            base = skt.entry_addr(slot)
+            if base + skt.ENTRY_LEN <= addr or base >= addr + n:
+                continue
+            kind, key = self.flash.get(slot, (0, b""))
+            entry = skt.build_entry(kind, key, self.style.get(slot, 0), self.tx_key == slot, consts)
+            for i, b in enumerate(entry):
+                if addr <= base + i < addr + n:
+                    data[base + i - addr] = b
+        return b"R" + n.to_bytes(2, "big") + bytes(data)
 
     def serial_module(self):
         """A module that stands in for pyserial: Serial(...) talks to this radio; comports() lists it."""
@@ -125,3 +150,11 @@ class FakeRadio:
         mod.SerialException = OSError
         mod.tools = tools
         return mod
+
+
+def _stock_key_table():
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    import stock_key_table
+    return stock_key_table

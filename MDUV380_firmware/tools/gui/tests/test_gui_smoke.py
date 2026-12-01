@@ -13,6 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from conftest import dispose  # noqa: E402
 from opentyt_cps.ui import app as A  # noqa: E402
 
 GUI_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -30,7 +31,7 @@ def win(qapp, tmp_path):
     w.show()
     yield w
     pump(QApplication.instance(), w)     # deliver the jobs' finished signals, or close() asks "quit anyway?"
-    w.close()
+    dispose(w)
 
 
 def pump(qapp, win, rounds=20):

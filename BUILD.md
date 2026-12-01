@@ -311,6 +311,13 @@ the unlocked radio can read the key). The screen carries no warning text. For a 
 `-DDMR_KEY_VIEW=0`: the row and the viewer are removed entirely. The key loader never reads key bytes back from the
 radio (it only compares a 16-bit check value) whatever this flag is set to.
 
+**Reading keys back over USB.** No key command returns key bytes, but the radio's ordinary CPS flash read (`'R'`,
+area 1, used for codeplug backups) reads the key table in SPI flash in every build, `DMR_KEY_VIEW` or not. The table
+(0xD9F9C, 100 bytes per slot) holds each key wrapped by AES-256 under two fixed constants that are the same on every
+radio, so anyone with the radio and a USB cable can recover its keys: treat a lost radio as a key compromise. The
+GUI's **Reveal Key** does this on purpose, after asking, for the owner's review (`tools/stock_key_table.py`); it puts
+the key in the window only, never in the console or log.
+
 **Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
 accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
 tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
@@ -332,6 +339,6 @@ and when it joins a call part-way through it tries the channel's own TX key firs
 
 Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
 the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
-channel pointing at an empty key slot transmits in clear rather than garbled. The radio has no USB command that reports
-the global TX key, so the GUI shows only the one it set itself during the session; the radio's Crypto Keys menu
-shows the current one.
+channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
+table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
+the radio's Crypto Keys menu shows it too.
