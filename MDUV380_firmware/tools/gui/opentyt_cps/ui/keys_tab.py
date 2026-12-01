@@ -33,6 +33,8 @@ class KeysTab(QWidget):
         self.slots = {}             # slot -> SlotCheck from the last read
         self.tx_key = None          # set by this tool this session; the radio cannot report it
         self.busy = False
+        self._generated = None      # the last generated key, while it is still the field's text
+        self._generated_seen = False
 
         lay = QHBoxLayout(self)
         m = theme.METRICS.margin
@@ -107,7 +109,7 @@ class KeysTab(QWidget):
         self.alg = QComboBox()
         self.alg.addItem("AES-256  (64 hex)", keys.KIND_AES)
         self.alg.addItem("EP / RC4  (10 hex)", keys.KIND_EP)
-        self.alg.currentIndexChanged.connect(self._key_edited)
+        self.alg.currentIndexChanged.connect(self._alg_changed)
         form.addRow("Algorithm:", self.alg)
 
         krow = QHBoxLayout()
@@ -121,11 +123,17 @@ class KeysTab(QWidget):
         self.reveal.setCheckable(True)
         self.reveal.setToolTip("Show or hide the key you are typing")
         self.reveal.toggled.connect(self._reveal)
+        self.gen_btn = QPushButton("Generate")
+        self.gen_btn.setToolTip("Fill in a new random key for the chosen algorithm (64 hex for AES-256, 10 hex for EP), "
+                                "from the operating system's secure random source")
+        self.gen_btn.clicked.connect(self.generate)
         krow.addWidget(self.key_edit, 1)
+        krow.addWidget(self.gen_btn)
         krow.addWidget(self.reveal)
         form.addRow("Key:", krow)
         self.key_hint = QLabel("")
         self.key_hint.setObjectName("Hint")
+        self.key_hint.setWordWrap(True)        # long hints wrap instead of widening the panel
         form.addRow("", self.key_hint)
 
         srow = QHBoxLayout()
@@ -212,6 +220,32 @@ class KeysTab(QWidget):
     def _reveal(self, on):
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
         self.reveal.setText("Hide" if on else "Show")
+        if on and self._is_generated():
+            self._generated_seen = True
+            self._key_edited()
+
+    def _is_generated(self):
+        return bool(self._generated) and keys.clean_hex(self.key_edit.text()) == self._generated
+
+    def generate(self, *_, quiet=False):
+        """Put a new random key for the chosen algorithm in the (masked) key field."""
+        kind = self.current_kind()
+        text = self.key_edit.text().strip()
+        if text and not self._is_generated() and not quiet:
+            r = QMessageBox.question(self, "Replace the key?", "Replace the key in the field with a new random one?")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        self._generated = keys.generate_key(kind)
+        self._generated_seen = self.reveal.isChecked()
+        self.key_edit.setText(self._generated)
+        self.win.bus.log("info", "generated a new random %s key (%d hex chars; not shown here)"
+                         % (keys.KINDS[kind], keys.KEY_HEX_LEN[kind]))
+
+    def _alg_changed(self, *_):
+        if self._is_generated():
+            self.generate(quiet=True)       # a generated key follows the algorithm: 64 hex <-> 10 hex
+        else:
+            self._key_edited()
 
     def _key_edited(self, *_):
         text = keys.clean_hex(self.key_edit.text())
@@ -219,6 +253,14 @@ class KeysTab(QWidget):
         if not text:
             self.key_hint.setText("%d hex characters" % need)
             self.key_hint.setStyleSheet("")
+        elif self._is_generated():
+            if self._generated_seen:
+                self.key_hint.setText("New random key. Keep a copy: the radio never returns keys over USB.")
+                self.key_hint.setStyleSheet("color: %s;" % theme.status_color("ok"))
+            else:
+                self.key_hint.setText("New random key. Press Show and keep a copy before writing: "
+                                      "the radio never returns keys over USB.")
+                self.key_hint.setStyleSheet("color: %s;" % theme.status_color("warn"))
         else:
             err = keys.key_error(text, self.current_kind())
             self.key_hint.setText("%d of %d hex characters%s" % (len(text), need, "" if not err else "  —  " + err))
@@ -230,7 +272,7 @@ class KeysTab(QWidget):
         valid = keys.key_error(self.key_edit.text(), self.current_kind()) is None
         self.read_btn.setEnabled(ready)
         self.write_btn.setEnabled(ready and valid)
-        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn):
+        for b in (self.verify_btn, self.style_btn, self.tx_btn, self.tx_off_btn, self.gen_btn):
             b.setEnabled(ready)
 
     def _show_result(self, lines, state):
@@ -376,6 +418,15 @@ class KeysTab(QWidget):
         if err:
             self._fail("Write", err)
             return
+        if self._is_generated() and not self._generated_seen:
+            r = QMessageBox.warning(
+                self, "Key not recorded",
+                "This key was generated here and has not been shown. Once it is written the field is cleared, "
+                "and the radio never gives keys back over USB: other radios could not be given the same key.\n\n"
+                "Write it anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+            if r != QMessageBox.StandardButton.Yes:
+                return
         svc = self._target()
         if not svc:
             return
@@ -415,6 +466,7 @@ class KeysTab(QWidget):
             lines = ["writing %s key to slot %d ..." % (keys.KINDS[kind], slot)] + res.lines()
             if res.ok:
                 lines.append("VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)
+                self._generated = None
                 self.key_edit.clear()
                 self.reveal.setChecked(False)
                 self.win.bus.log("ok", "VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)

@@ -184,3 +184,48 @@ def test_columns_resizable_and_remembered(qapp, win):
     again.reset_columns()
     assert again.table.columnWidth(1) < 160
     assert KeysTab(win).table.columnWidth(1) < 160         # and the reset sticks for the next start
+
+
+def test_generate_follows_algorithm_and_is_never_logged(qapp, win):
+    t = tab(win)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.generate()
+    aes = t.key_edit.text()
+    assert len(aes) == 64 and t.write_btn.isEnabled()
+    assert t.key_edit.echoMode() == t.key_edit.EchoMode.Password       # still masked
+    assert "Press Show" in t.key_hint.text()
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_EP))                 # an untouched generated key follows the algorithm
+    assert len(t.key_edit.text()) == 10
+    pump(qapp, win)
+    assert aes not in win.console.text() and t.key_edit.text() not in win.console.text()
+    assert "generated a new random EP (RC4) key" in win.console.text()
+
+
+def test_typed_key_is_kept_on_algorithm_change(qapp, win, monkeypatch):
+    t = tab(win)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.key_edit.setText("ab" * 32)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_EP))
+    assert t.key_edit.text() == "ab" * 32 and not t.write_btn.isEnabled()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    t.generate()                                                        # declining keeps the typed key
+    assert t.key_edit.text() == "ab" * 32
+
+
+def test_unrecorded_generated_key_asks_before_writing(qapp, win, monkeypatch):
+    t = tab(win)
+    t.table.selectRow(10)
+    t.alg.setCurrentIndex(t.alg.findData(keys.KIND_AES))
+    t.generate()
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: asked.append(a[1]) or QMessageBox.StandardButton.Cancel)
+    t.write_key()
+    pump(qapp, win)
+    assert asked == ["Key not recorded"] and 11 not in win.sim_radio.flash
+    t.reveal.setChecked(True)                                           # seen: no question, writes and verifies
+    assert "Keep a copy" in t.key_hint.text()
+    key = t.key_edit.text()
+    t.write_key()
+    pump(qapp, win)
+    assert asked == ["Key not recorded"]
+    assert win.sim_radio.flash[11] == (keys.KIND_AES, bytes.fromhex(key))

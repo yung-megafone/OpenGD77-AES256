@@ -132,3 +132,10 @@ def test_session_always_closes(service, radio):
     with pytest.raises(keys.KeyToolError):
         service.write_key(1, AES, keys.KIND_AES)
     assert radio.commands[-1][:2] == bytes([0x43, 0x05])
+
+
+def test_generate_key_per_algorithm():
+    a, b = keys.generate_key(keys.KIND_AES), keys.generate_key(keys.KIND_AES)
+    assert len(a) == 64 and a != b and keys.key_error(a, keys.KIND_AES) is None
+    e = keys.generate_key(keys.KIND_EP)
+    assert len(e) == 10 and keys.key_error(e, keys.KIND_EP) is None
