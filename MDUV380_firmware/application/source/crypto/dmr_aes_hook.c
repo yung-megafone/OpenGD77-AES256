@@ -1043,8 +1043,10 @@ void dmrAesTxCodecFrame(uint16_t *b49)
 {
     if (s_tytTxActive)
     {
+#ifndef TYT_EP_TX_CLEAR
         dmr_tyt_ep_voice_frame(s_tytMask[s_tytTxSlot], b49, 0);   /* TX scrambles every frame */
-        return;
+#endif
+        return;                                                    /* (TYT_EP_TX_CLEAR: experiment, voice stays clear) */
     }
     if (!s_txActive) { return; }
     if (s_tx.alg_id == DMR_EP_ALG_ID)

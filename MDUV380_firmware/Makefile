@@ -145,6 +145,11 @@ ENABLED_FLAGS = $(strip $(foreach f,$(ALL_FLAGS),$(if $(filter 1,$($(f))),$(f)))
 ifneq ($(TYT_EP_TX_SB),)
 ENABLED_FLAGS += TYT_EP_TX_SB=$(TYT_EP_TX_SB)
 endif
+# TYT EP experiment: TYT_EP_TX_CLEAR=1 keeps a TYT EP call's signalling (the single block) but sends its voice
+# unscrambled, to tell a receiver's signalling check from its voice check. Never for real use.
+ifeq ($(TYT_EP_TX_CLEAR),1)
+ENABLED_FLAGS += TYT_EP_TX_CLEAR
+endif
 DEFS += $(addprefix -D,$(ENABLED_FLAGS))
 
 # RAM headroom floors, checked after every link (see the size report; 134697852 = 0x0807537C,
