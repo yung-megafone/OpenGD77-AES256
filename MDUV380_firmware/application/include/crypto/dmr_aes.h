@@ -73,7 +73,18 @@ uint8_t dmr_aes_slot_alg(uint8_t key_id);
 /* Parse a 12-byte (or longer) post-FEC PI byte buffer. Returns 1 if usable. */
 int  dmr_pi_parse(const uint8_t *pi_bytes, size_t len, dmr_pi_t *out);
 /* Build a DMRA PI header (bytes [0..6]; caller adds FEC/CRC framing). */
-void dmr_pi_build(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t *pi_out7);
+void dmr_pi_build(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t *pi_out7);   /* style AUTO */
+
+/* How a slot's key ID is signalled on the air (PI header and the burst-F late-entry block). Stored per key.
+ *   AUTO  = the fork's default: AES-256 slots send 0xF0|id (what the TYT firmware this fork is tuned
+ *           against expects), Enhanced Privacy slots send the plain id (what a Motorola expects).
+ *   PLAIN = the bare id (1..15), as most radios send it.
+ *   TYT   = 0xF0|id. Any other value is treated as AUTO. RX accepts both forms whatever the setting. */
+#define DMR_KEYID_STYLE_AUTO   0
+#define DMR_KEYID_STYLE_PLAIN  1
+#define DMR_KEYID_STYLE_TYT    2
+uint8_t dmr_wire_key_id(uint8_t alg_id, uint8_t key_id, uint8_t style);
+void    dmr_pi_build_style(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t style, uint8_t *pi_out7);
 
 /* ---- stream lifecycle --------------------------------------------------- */
 /* RX: start from a received PI header (selects key by key_id, seeds MI/IV). */
@@ -149,6 +160,7 @@ int  dmr_sms_rx_decrypt(uint8_t *pdu, int pdu_len, const uint8_t key[32], char *
 int  dmr_sms_text_from_plaintext(const uint8_t *pdu, int pdu_len, char *out, int out_max);
 
 int  dmr_aes_sms_decrypt(uint8_t key_id, uint8_t *pdu, int pdu_len, char *out, int out_max);
+const uint8_t *dmr_aes_key_ptr_ep(uint8_t key_id); /* 5-byte Enhanced Privacy key for a loaded EP slot, or NULL */
 const uint8_t *dmr_aes_key_ptr(uint8_t key_id);   /* 32-byte key for a loaded slot, or NULL */
 
 #endif /* DMR_AES_H */
