@@ -108,6 +108,11 @@ class KeysTab(QWidget):
         self.alg = QComboBox()
         self.alg.addItem("AES-256  (64 hex)", keys.KIND_AES)
         self.alg.addItem("EP / RC4  (10 hex)", keys.KIND_EP)
+        self.alg.setItemData(1, "Enhanced Privacy: MotoTRBO EP, the same as the stock TYT firmware's Universal RC4. "
+                                "Not TYT's own 'TYT EP' mode (32-bit key), which is not supported.",
+                             Qt.ItemDataRole.ToolTipRole)
+        self.alg.setToolTip("AES-256: DMRA AES, TYT Universal AES-256.\n"
+                            "EP / RC4: MotoTRBO Enhanced Privacy = TYT Universal RC4 (not TYT EP).")
         self.alg.currentIndexChanged.connect(self._alg_changed)
         form.addRow("Algorithm:", self.alg)
 
