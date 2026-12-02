@@ -1,5 +1,14 @@
 # OpenTYT: OpenGD77 with AES-256 and Enhanced Privacy for the TYT MD-UV390 Plus (10W)
 
+[![Based on OpenGD77 R20260131](https://img.shields.io/badge/based_on-OpenGD77_R20260131-2b5797)](https://opengd77.com)
+[![Radio: TYT MD-UV390 Plus 10W](https://img.shields.io/badge/radio-TYT_MD--UV390_Plus_10W-555)](docs/GETTING_STARTED.md)
+[![Firmware: C](https://img.shields.io/badge/firmware-C-00599C?logo=c&logoColor=white)](MDUV380_firmware)
+[![MCU: STM32F405](https://img.shields.io/badge/MCU-STM32F405-03234B?logo=stmicroelectronics&logoColor=white)](BUILD.md)
+[![App: Python + PySide6](https://img.shields.io/badge/app-Python_%2B_PySide6-3776AB?logo=python&logoColor=white)](MDUV380_firmware/tools/gui/README.md)
+[![Encryption: AES-256 and RC4 EP](https://img.shields.io/badge/encryption-AES--256_%7C_RC4_EP-6a5acd)](#what-it-adds)
+[![License: non-commercial](https://img.shields.io/badge/license-non--commercial-c0392b)](license.txt)
+[![App license: MIT](https://img.shields.io/badge/app_license-MIT-2e8b57)](MDUV380_firmware/tools/gui)
+
 A fork of [OpenGD77](https://opengd77.com) for the **TYT MD-UV390 Plus (10 W)** that adds encrypted DMR voice
 compatible with TYT's own radios: **DMRA AES-256**, interoperable with the stock TYT "Universal" AES-256
 firmware, and **Enhanced Privacy (RC4)**, the MotoTRBO scheme that stock TYT radios call Universal RC4.
@@ -10,11 +19,12 @@ It is built on the official OpenGD77 source release **R20260131** for the 10 W P
 (`MDUV380_10W_PLUS_FW`). Everything else OpenGD77 does (DMR and FM, hotspot, and so on) is unchanged, and
 every build includes the encryption.
 
-## ⚠️ Legal
+## Legal
 
-Encrypted voice is **illegal on amateur radio bands in most countries**; use it only where you are licensed to
-transmit encrypted traffic, such as licensed commercial or PMR allocations. The source and binaries are
-**non-commercial use only**: see [`license.txt`](license.txt).
+> [!WARNING]
+> Encrypted voice is **illegal on amateur radio bands in most countries**; use it only where you are licensed to
+> transmit encrypted traffic, such as licensed commercial or PMR allocations. The source and binaries are
+> **non-commercial use only**: see [`license.txt`](license.txt).
 
 ## Start here
 
