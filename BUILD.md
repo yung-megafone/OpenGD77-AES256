@@ -129,6 +129,7 @@ The "about" figures for the three sweep-bench flags were measured on the pre-mer
 | --- | --- | --- | --- |
 | `release` (default) | none | 17,452 | 10,104 |
 | `full` | all four feature flags | 15,556 | 6,920 |
+| `ta2twc` | `ENABLE_DMR_DATA ENABLE_TA2TWC_SCREENS`: the TA2TWC screens and SMS, without the dual screen and fast scan | not measured yet | not measured yet |
 | `dev-sweep` | `ENABLE_SPECTRUM ENABLE_FAST_SCAN ENABLE_KEY_INJECTION` | 16,956 | 10,104 |
 | `dev-prof` | `ENABLE_SPECTRUM ENABLE_SCAN_PROFILER ENABLE_KEY_INJECTION` | 16,628 | 10,104 |
 | `dev-aes` | `DMR_AES_DIAG_RX ENABLE_KEY_INJECTION` | 17,284 | 9,476 |
