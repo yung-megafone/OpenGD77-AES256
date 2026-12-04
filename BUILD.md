@@ -249,16 +249,15 @@ TYT EP key (kind 3; CPS
   order), by ciphertext XOR plaintext and by the descrambled audio. OpenTYT **receives** a stock TYT's TYT EP calls.
   OpenTYT's transmitted voice is scrambled exactly as stock's (same mask, frame for frame), and its call tail is
   scrambled too.
-- **Not working: transmitting to a stock TYT.** A stock radio on the same channel and Privacy No. shows the call but
-  plays no audio, while it plays OpenTYT's AES and EP calls (as garble with a TYT EP key). OpenTYT's LC, EMBs,
-  embedded LC, late-entry bits and call-start headers match stock's, and the source ID being in its contacts made no
-  difference. Until this is fixed, do not rely on TYT EP to reach stock radios.
-- **Lead: one bit of burst F.** Stock's 32 burst-F bits de-interleave into two 16-bit lines: the Privacy No. (`0x4AF`
-  for No. 8) with non-standard parity, then a second line. Stock firmware D219.074 sends `D637BA7D` with every key
-  (five verified keys, Privacy No. 8, talkgroup 69520), so it is not a key check. OpenTYT's test build sends
-  `D637BB7D`, copied from an earlier stock capture (older series: firmware D219.043, talkgroup 69420): one bit apart
-  in the second line. Next: `TYT_EP_TX_SB_RAW=0xD637BA7D` against a D219.074 receiver with a matching key, then
-  find what sets that bit (firmware version, or the talkgroup or source ID).
+- **Not working: transmitting to a stock TYT.** A stock radio (D219.074) on the same channel, key and Privacy No. shows
+  OpenTYT's TYT EP call but plays no audio. It plays OpenTYT's clear calls, and its EP (RC4) calls as Universal RC4.
+  An SDS100 on OpenScanner with the key descrambles OpenTYT's TYT EP calls. Compared with stock's own TYT EP calls
+  in I/Q captures (`docs/captures/`), OpenTYT matches: the same header bursts (no PI header from either), burst
+  sequence, embedded LC and checksum, burst F (`D637BA7D` on D219.074, the same for every key; tested with
+  `TYT_EP_TX_SB_RAW`), and voice scrambled with the same mask. Only the source ID and the speech differ.
+  Untested: whether this stock receiver plays a TYT EP call from another stock radio at all, which would separate
+  an OpenTYT problem from the receiver's setup. On hold (2026-12-04). Until it is fixed, do not rely on TYT EP to
+  reach stock radios.
 - **Test-only build options** used for this (never for real use): `TYT_EP_TX_SB=<11-bit>` and `TYT_EP_TX_SB_RAW=<32-bit>`
   set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
   the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
