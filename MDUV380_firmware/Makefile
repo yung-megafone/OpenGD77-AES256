@@ -78,7 +78,7 @@ INCS  = -I. -ICore/Inc \
 #
 #   release    (default) nothing on
 #   full       every feature flag
-#   ta2twc     ENABLE_DMR_DATA ENABLE_TA2TWC_SCREENS  -- the TA2TWC screens and SMS; no dual screen or fast scan
+#   ta2twc     ENABLE_TA2TWC_SCREENS  -- the TA2TWC screens only: no SMS, dual screen or fast scan
 #   dev-sweep  ENABLE_SPECTRUM ENABLE_FAST_SCAN ENABLE_KEY_INJECTION  -- sweep / waterfall bench
 #   dev-prof   ENABLE_SPECTRUM ENABLE_SCAN_PROFILER ENABLE_KEY_INJECTION  -- scanprof.py
 #   dev-aes    DMR_AES_DIAG_RX ENABLE_KEY_INJECTION  -- AES RX diagnostics
@@ -104,7 +104,6 @@ ENABLE_FAST_SCAN = 1
 ENABLE_DUAL_SCREEN = 1
 ENABLE_TA2TWC_SCREENS = 1
 else ifeq ($(PROFILE),ta2twc)
-ENABLE_DMR_DATA = 1
 ENABLE_TA2TWC_SCREENS = 1
 else ifeq ($(PROFILE),dev-sweep)
 ENABLE_SPECTRUM = 1
