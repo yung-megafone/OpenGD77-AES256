@@ -78,7 +78,7 @@ INCS  = -I. -ICore/Inc \
 #
 #   release    (default) nothing on
 #   full       every feature flag
-#   ta2twc     ENABLE_TA2TWC_SCREENS  -- the TA2TWC screens only: no SMS, dual screen or fast scan
+#   ym         ENABLE_TA2TWC_SCREENS  -- yung-megafone's daily build: TA2TWC screens; no SMS, dual screen or fast scan
 #   dev-sweep  ENABLE_SPECTRUM ENABLE_FAST_SCAN ENABLE_KEY_INJECTION  -- sweep / waterfall bench
 #   dev-prof   ENABLE_SPECTRUM ENABLE_SCAN_PROFILER ENABLE_KEY_INJECTION  -- scanprof.py
 #   dev-aes    DMR_AES_DIAG_RX ENABLE_KEY_INJECTION  -- AES RX diagnostics
@@ -94,7 +94,7 @@ FEATURE_FLAGS = ENABLE_DMR_DATA ENABLE_REMOTE_PROVISION ENABLE_FAST_SCAN ENABLE_
 DEV_FLAGS     = ENABLE_SPECTRUM ENABLE_SCAN_PROFILER ENABLE_KEY_INJECTION ENABLE_GPS_NMEA_LOG \
                 DMR_AES_DIAG_RX DMR_AES_DIAG_PATTERN DMR_AES_DIAG_ENCPAT
 ALL_FLAGS     = $(FEATURE_FLAGS) $(DEV_FLAGS)
-PROFILES      = release full ta2twc dev-sweep dev-prof dev-aes dev-gps dev-prov
+PROFILES      = release full ym dev-sweep dev-prof dev-aes dev-gps dev-prov
 
 PROFILE ?= release
 ifeq ($(PROFILE),release)
@@ -103,7 +103,7 @@ ENABLE_DMR_DATA = 1
 ENABLE_FAST_SCAN = 1
 ENABLE_DUAL_SCREEN = 1
 ENABLE_TA2TWC_SCREENS = 1
-else ifeq ($(PROFILE),ta2twc)
+else ifeq ($(PROFILE),ym)
 ENABLE_TA2TWC_SCREENS = 1
 else ifeq ($(PROFILE),dev-sweep)
 ENABLE_SPECTRUM = 1

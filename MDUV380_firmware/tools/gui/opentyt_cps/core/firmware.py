@@ -18,7 +18,7 @@ from collections import namedtuple
 
 from . import paths
 
-DEFAULT_PROFILES = ["release", "full", "ta2twc", "dev-sweep", "dev-prof", "dev-aes", "dev-gps", "dev-prov"]
+DEFAULT_PROFILES = ["release", "full", "ym", "dev-sweep", "dev-prof", "dev-aes", "dev-gps", "dev-prov"]
 # The loader's cli_progress bar, redrawn with \r per block: "<prefix>0x0800c000   16384 [=====    ]  37% "
 PROGRESS = re.compile(r"^(?P<prefix>.*?)0x(?P<addr>[0-9a-fA-F]{8})\s+(?P<size>\d+)\s+\[[= ]*\]\s*(?P<pct>\d{1,3})%\s*$")
 
