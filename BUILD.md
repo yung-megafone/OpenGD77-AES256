@@ -253,12 +253,12 @@ TYT EP key (kind 3; CPS
   plays no audio, while it plays OpenTYT's AES and EP calls (as garble with a TYT EP key). OpenTYT's LC, EMBs,
   embedded LC, late-entry bits and call-start headers match stock's, and the source ID being in its contacts made no
   difference. Until this is fixed, do not rely on TYT EP to reach stock radios.
-- **Lead: burst F carries a key check.** Stock's 32 burst-F bits de-interleave into two 16-bit lines. The first is the
-  Privacy No. (`0x4AF` for No. 8) with non-standard parity; the second changes with the key on the same Privacy No.
-  (`D637BB7D` with ED46…, `D637BA7D` with 00…01). OpenTYT sends one fixed value, so a stock receiver would reject
-  every key but one. The earlier test that sent stock's exact bits was not on a verified matching key: captures
-  showed the stock radio still on 00…01 after later key writes (a key write is separate from the codeplug write).
-  Next: stock captures with several read-back keys on one Privacy No., to work out the check.
+- **Lead: one bit of burst F.** Stock's 32 burst-F bits de-interleave into two 16-bit lines: the Privacy No. (`0x4AF`
+  for No. 8) with non-standard parity, then a second line. Stock firmware D219.074 sends `D637BA7D` with every key
+  (five verified keys, Privacy No. 8, talkgroup 69520), so it is not a key check. OpenTYT's test build sends
+  `D637BB7D`, copied from an earlier stock capture (older series: firmware D219.043, talkgroup 69420): one bit apart
+  in the second line. Next: `TYT_EP_TX_SB_RAW=0xD637BA7D` against a D219.074 receiver with a matching key, then
+  find what sets that bit (firmware version, or the talkgroup or source ID).
 - **Test-only build options** used for this (never for real use): `TYT_EP_TX_SB=<11-bit>` and `TYT_EP_TX_SB_RAW=<32-bit>`
   set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
   the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
