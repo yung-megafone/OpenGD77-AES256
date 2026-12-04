@@ -1,0 +1,18 @@
+# ED465765FE4A4E3E6453AA456A45F63E: TYT EP, Privacy No. / key slot 8. See ../README.md for the setup common to every folder.
+key           = ED465765FE4A4E3E6453AA456A45F63E
+key_verified  = yes            # confirmed from the voice by tyt_ep_capture_check.py (every recording in this folder)
+
+[TYT-EP_ED465765FE4A4E3E6453AA456A45F63E]
+tx_radio      = stock TYT MD-UV390 Plus 10W, firmware D219.074, codeplug V02.39
+privacy       = Enhanced, Privacy No. 8
+source_id     = 420
+burst_f_raw   = D637BA7D
+original      = TYT?MDUV390P_SIMPLEX_EP_*_ED465765FE4A4E3E6453AA456A45F63E.wav (2.4 MS/s I/Q, carrier about +200 kHz)
+
+[OTEP_ED465765FE4A4E3E6453AA456A45F63E]
+tx_radio      = MD-UV390 Plus 10W, OpenTYT TYT-EP branch at f806487, PROFILE=full + TYT_EP_TX_SB_RAW=0xD637BB7D (test build)
+privacy       = TYT EP key in slot 8, channel Encrypt TX = 8
+source_id     = 69
+burst_f_raw   = D637BB7D       # the test build's fixed value; stock D219.074 sends D637BA7D
+rx_result     = stock D219.074 on Privacy No. 8 with this key: shows the call, stays muted (the same with a later D637BA7D build). An SDS100 (OpenScanner) with the key descrambles OpenTYT TYT EP (tested on the D637BA7D build).
+original      = TYT_MDUV930P_SIMPLEX_OTEP_*_ED465765FE4A4E3E6453AA456A45F63E.wav (2.4 MS/s I/Q, carrier about +200 kHz)

@@ -99,6 +99,26 @@ def test_cli_on_a_log():
         assert "RESULT: MATCHES %s" % KEY in buf.getvalue(), buf.getvalue()
 
 
+def test_frames_csv_unscrambles_with_the_matched_key():
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, KEY))
+        path = os.path.join(d, KEY, "OTEP_x.dsd.log")
+        text = fake_log(KEY, bad=5)
+        with open(path, "w") as f:
+            f.write(text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cc.main([path, "--frames", os.path.join(d, "out")])
+        with open(os.path.join(d, "out", "OTEP_x.frames.csv")) as f:
+            rows = f.read().splitlines()
+        assert rows[0] == "index,ambe,err_c0,err_c1,bits49,unscrambled49"
+        assert len(rows) == 1 + 405
+        m = cc.mask_int(KEY)
+        for row in rows[1:]:
+            i, ambe, e0, e1, b49, clear = row.split(",")
+            assert int(b49, 16) == int(ambe, 16) >> 7 and int(clear, 16) == int(b49, 16) ^ m
+        assert rows[-1].split(",")[2:4] == ["3", "5"]
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

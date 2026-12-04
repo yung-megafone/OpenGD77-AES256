@@ -242,7 +242,7 @@ TYT EP key (kind 3; CPS
 - `tools/tyt_ep_keystream.py <32 hex>` prints a key's mask, for comparing with captures.
 - `tools/tyt_ep_capture_check.py <capture or folder>` tells from the voice which key a recording was really
   scrambled with (I/Q, 48 kHz FM audio or a dsd-fme log), and prints the signalling dsd-fme read. How to record
-  and document captures: [docs/captures/README.md](docs/captures/README.md).
+  and document captures: [captures/README.md](captures/README.md).
 
 **Status (2026-12-04).**
 
@@ -253,7 +253,7 @@ TYT EP key (kind 3; CPS
 - **Not working: transmitting to a stock TYT.** A stock radio (D219.074) on the same channel, key and Privacy No. shows
   OpenTYT's TYT EP call but plays no audio. It plays OpenTYT's clear calls, and its EP (RC4) calls as Universal RC4.
   An SDS100 on OpenScanner with the key descrambles OpenTYT's TYT EP calls. Compared with stock's own TYT EP calls
-  in I/Q captures (`docs/captures/`), OpenTYT matches: the same header bursts (no PI header from either), burst
+  in I/Q captures ([`captures/tyt-ep/`](captures/tyt-ep/README.md)), OpenTYT matches: the same header bursts (no PI header from either), burst
   sequence, embedded LC and checksum, burst F (`D637BA7D` on D219.074, the same for every key; tested with
   `TYT_EP_TX_SB_RAW`), and voice scrambled with the same mask. Only the source ID and the speech differ.
   Untested: whether this stock receiver plays a TYT EP call from another stock radio at all, which would separate
@@ -305,7 +305,8 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | `aes_channel_key.py` | A channel's Encrypt TX setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
 | `tyt_ep_keystream.py` | Print a TYT EP key's 49-bit mask (for comparing with captures) |
-| `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `docs/captures/README.md`) |
+| `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `captures/README.md`) |
+| `iq_dsp.py` | I/Q recordings: cut to 48 kS/s around the carrier (`narrow`), FM-demodulate for dsd-fme (`fm`) |
 | `verify_codec_donor.py` | Check a codec donor without flashing |
 | `opengd77_stm32_firmware_loader.py` | Upstream DFU loader: codec merge and download (run as a separate program) |
 | `../run_loader.py` | The loader with libusb from libusb-package (for hosts without a system libusb) |

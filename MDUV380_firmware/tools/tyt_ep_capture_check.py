@@ -4,12 +4,13 @@
 """Which TYT EP key was a capture really scrambled with? Checks it from the voice itself, so a key that
 never reached the radio, or a mislabelled folder, shows up.
 
-    python3 tyt_ep_capture_check.py CAPTURE [CAPTURE ...] [--key HEX ...] [--dsd PATH] [--json]
+    python3 tyt_ep_capture_check.py CAPTURE [CAPTURE ...] [--key HEX ...] [--dsd PATH] [--json] [--frames DIR]
 
 CAPTURE is any of:
-  - an I/Q recording: a 2-channel 16-bit WAV (I left, Q right) at a multiple of 480 kHz, e.g. 2.4 MHz.
-    It is FM-demodulated here (needs numpy); the strongest DMR-like carrier away from the centre spike
-    is used, or the one at --offset-hz.
+  - an I/Q recording: a 2-channel 16-bit WAV (I left, Q right), either wideband at a multiple of 480 kS/s
+    (e.g. 2.4 MS/s), where the strongest DMR-like carrier away from the centre spike is used (or the one at
+    --offset-hz), or 48 kS/s centred on the carrier (as iq_dsp.py narrow writes it). It is FM-demodulated
+    here (iq_dsp.py; needs numpy).
   - an FM-demodulated recording: a 1-channel WAV at 48 kHz (discriminator audio).
   - a dsd-fme console log (text) made with -Z, which lists each voice frame as "AMBE xxxxxxxxxxxxxx".
   - a folder: every .wav in it and below.
@@ -33,7 +34,10 @@ MATCHES when it scores above every random mask and clearly above every other can
 (under ~150 clean frames, about 3 s of speech) can come out UNCLEAR.
 
 It also prints what dsd-fme read from the signalling: source and target IDs, the single-burst value
-(the Privacy No.) and the raw 32 bits of burst F, which differ with the key on stock TYT radios.
+(the Privacy No.) and the raw 32 bits of burst F.
+
+--frames DIR writes <capture>.frames.csv there: every voice frame dsd-fme printed, in order, with its error
+counts, its 49 bits, and those bits unscrambled with the matching key (when one matched).
 """
 import argparse
 import json
@@ -49,6 +53,7 @@ import wave
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import iq_dsp  # noqa: E402
 import tyt_ep_keystream  # noqa: E402
 
 # P(bit i = 1) for clear AMBE+2 voice, bits b0..b48 in dsd-fme ambe_d order. Measured from 2346 frames
@@ -76,9 +81,8 @@ def parse_dsd_log(text):
     """-> (frames, info). frames: 49-bit ints of clean voice frames (no uncorrected errors in the first
     Golay word, at most one in the second). info: the most common signalling values dsd-fme printed."""
     text = ANSI.sub("", text)
-    frames = [int(h, 16) >> 7
-              for h, e1, e2 in re.findall(r"AMBE ([0-9A-Fa-f]{14}) err = \[(\d+)\] \[(\d+)\]", text)
-              if e1 == "0" and int(e2) <= 1]
+    rows = frame_rows(text)
+    frames = [int(h, 16) >> 7 for h, e1, e2 in rows if e1 == 0 and e2 <= 1]
     total = len(re.findall(r"AMBE [0-9A-Fa-f]{14}", text))
 
     def common(pattern):
@@ -93,6 +97,23 @@ def parse_dsd_log(text):
         "burst_f_raw": common(r"SB/RC[^\n]*?I:([0-9A-Fa-f]{8})"),
     }
     return frames, info
+
+
+def frame_rows(text):
+    """Every voice frame dsd-fme -Z printed, in order: (14 hex digits as printed, errors C0, errors C1)."""
+    return [(h.upper(), int(e1), int(e2))
+            for h, e1, e2 in re.findall(r"AMBE ([0-9A-Fa-f]{14}) err = \[(\d+)\] \[(\d+)\]", ANSI.sub("", text))]
+
+
+def write_frames_csv(path, text, key_hex):
+    """<capture>.frames.csv: index, ambe (dsd-fme's 14 hex digits: 49 bits then 7 zero bits), err_c0, err_c1,
+    bits49 (13 hex digits, b0 first), unscrambled49 (bits49 XOR the key's mask; empty without a key)."""
+    m = mask_int(key_hex) if key_hex else None
+    with open(path, "w") as f:
+        f.write("index,ambe,err_c0,err_c1,bits49,unscrambled49\n")
+        for i, (h, e1, e2) in enumerate(frame_rows(text)):
+            v = int(h, 16) >> 7
+            f.write("%d,%s,%d,%d,%013X,%s\n" % (i, h, e1, e2, v, "%013X" % (v ^ m) if m is not None else ""))
 
 
 # ---- scoring ---------------------------------------------------------------------------------------------
@@ -171,63 +192,6 @@ def candidates_for(path, extra_keys):
 
 # ---- I/Q and dsd-fme -------------------------------------------------------------------------------------
 
-def _lowpass(np, cut, fs, taps):
-    n = np.arange(taps) - (taps - 1) / 2
-    h = np.sinc(2 * cut / fs * n) * np.hamming(taps)
-    return (h / h.sum()).astype(np.float32)
-
-
-def iq_to_fm(src, dst, offset_hz=None, log=print):
-    """2-channel I/Q WAV -> 48 kHz FM discriminator WAV. Returns the carrier offset used (Hz)."""
-    try:
-        import numpy as np
-    except ImportError:
-        sys.exit("I/Q captures need numpy (pip install numpy), or demodulate to 48 kHz first")
-    w = wave.open(src)
-    fs, n = w.getframerate(), w.getnframes()
-    if w.getsampwidth() != 2:
-        sys.exit("%s: only 16-bit I/Q WAVs are supported" % src)
-    if fs % 480000:
-        sys.exit("%s: I/Q sample rate %d Hz is not a multiple of 480 kHz" % (src, fs))
-    chunk = fs
-    if offset_hz is None:                      # max-hold spectrum, skipping the DC spike
-        nfft = 1 << 16
-        hold = np.zeros(nfft)
-        for _ in range(max(1, n // chunk)):
-            x = np.frombuffer(w.readframes(chunk), dtype="<i2").astype(np.float32).reshape(-1, 2)
-            z = x[:, 0] + 1j * x[:, 1]
-            for k in range(0, len(z) - nfft, nfft * 4):
-                hold = np.maximum(hold, np.abs(np.fft.fft(z[k:k + nfft] * np.hanning(nfft))) ** 2)
-        freqs = np.fft.fftfreq(nfft, 1 / fs)
-        hold[np.abs(freqs) < 5000] = 0
-        smooth = np.convolve(hold, np.ones(64) / 64, mode="same")      # favour a ~2 kHz-wide signal over spurs
-        offset_hz = float(freqs[np.argmax(smooth)])
-        w.rewind()
-    log("  I/Q %d Hz, %.1f s; carrier at %+.1f kHz from centre" % (fs, n / fs, offset_hz / 1e3))
-    d1, d2 = 10, fs // 10 // 48000
-    h1, h2 = _lowpass(np, 60e3, fs, 129), _lowpass(np, 8e3, fs / d1, 121)
-    out = wave.open(dst, "wb")
-    out.setnchannels(1), out.setsampwidth(2), out.setframerate(48000)
-    t0, prev = 0, 1 + 0j
-    tail1, tail2 = np.zeros(len(h1) - 1, complex), np.zeros(len(h2) - 1, complex)
-    while True:
-        raw = w.readframes(chunk)
-        if not raw:
-            break
-        x = np.frombuffer(raw, dtype="<i2").astype(np.float32).reshape(-1, 2)
-        z = (x[:, 0] + 1j * x[:, 1]) * np.exp(-2j * np.pi * offset_hz * (t0 + np.arange(len(x))) / fs)
-        t0 += len(x)
-        y = np.convolve(np.concatenate([tail1, z]), h1, mode="valid")[::d1]
-        tail1 = z[-(len(h1) - 1):]
-        y2 = np.convolve(np.concatenate([tail2, y]), h2, mode="valid")[::d2]
-        tail2 = y[-(len(h2) - 1):]
-        dphi = np.angle(y2 * np.conj(np.concatenate([[prev], y2[:-1]])))
-        prev = y2[-1]
-        out.writeframes(np.clip(dphi * 9000, -32767, 32767).astype("<i2").tobytes())
-    out.close()
-    return offset_hz
-
-
 def run_dsd(dsd, fm_wav, log_path):
     cmd = [dsd, "-fs", "-i", fm_wav, "-s", "48000", "-o", "null", "-Z"]
     with open(log_path, "w") as f:
@@ -237,16 +201,18 @@ def run_dsd(dsd, fm_wav, log_path):
 
 
 def frames_from(path, args, work, log):
-    """-> (frames, info) for one capture file."""
+    """-> (frames, info, dsd-fme log text) for one capture file."""
     if not path.lower().endswith(".wav"):
         with open(path, errors="replace") as f:
-            return parse_dsd_log(f.read())
+            text = f.read()
+        return parse_dsd_log(text) + (text,)
     with wave.open(path) as w:
         channels, rate = w.getnchannels(), w.getframerate()
     stem = os.path.join(work, os.path.splitext(os.path.basename(path))[0])
     if channels == 2:
         fm = stem + ".fm.wav"
-        iq_to_fm(path, fm, args.offset_hz, log)
+        offset = iq_dsp.write_fm(path, fm, args.offset_hz)
+        log("  I/Q %d S/s, %.1f s; carrier at %+.1f kHz from centre" % (rate, iq_dsp.info(path)[1], offset / 1e3))
     elif channels == 1 and rate == 48000:
         fm = path
     else:
@@ -254,7 +220,8 @@ def frames_from(path, args, work, log):
     dsd = shutil.which(args.dsd) or (args.dsd if os.path.isfile(args.dsd) else None)
     if not dsd:
         sys.exit("dsd-fme not found: install it, or give its path with --dsd")
-    return parse_dsd_log(run_dsd(dsd, fm, stem + ".dsd.log"))
+    text = run_dsd(dsd, fm, stem + ".dsd.log")
+    return parse_dsd_log(text) + (text,)
 
 
 # ---- main ------------------------------------------------------------------------------------------------
@@ -296,6 +263,7 @@ def main(argv=None):
     ap.add_argument("--offset-hz", type=float, help="I/Q: carrier offset from centre, instead of searching")
     ap.add_argument("--work", help="keep the demodulated audio and dsd-fme logs in this folder")
     ap.add_argument("--json", action="store_true", help="print one JSON object per capture instead")
+    ap.add_argument("--frames", metavar="DIR", help="write <capture>.frames.csv (every voice frame) into DIR")
     args = ap.parse_args(argv)
     for k in args.key:
         try:
@@ -310,8 +278,16 @@ def main(argv=None):
         for path in expand(args.captures):
             if not args.json:
                 print("checking %s ..." % path)
-            frames, info = frames_from(path, args, work, log)
-            result = check(frames, candidates_for(path, args.key)) if frames else None
+            frames, info, text = frames_from(path, args, work, log)
+            cands = candidates_for(path, args.key)
+            result = check(frames, cands) if frames else None
+            if args.frames:
+                os.makedirs(args.frames, exist_ok=True)
+                matched = result["verdict"][len("MATCHES "):] if result and result["verdict"].startswith("MATCHES ") else None
+                name = os.path.splitext(os.path.basename(path))[0]
+                for suffix in (".iq48k", ".dsd"):
+                    name = name[:-len(suffix)] if name.endswith(suffix) else name
+                write_frames_csv(os.path.join(args.frames, name + ".frames.csv"), text, cands.get(matched))
             if args.json:
                 print(json.dumps({"capture": path, **info, "result": result}))
             else:

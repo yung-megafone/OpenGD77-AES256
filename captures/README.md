@@ -1,23 +1,29 @@
-# TYT EP over-the-air captures
+# Over-the-air captures
 
-Radio recordings of **TYT EP** calls (the stock TYT firmware's own "Privacy: Enhanced" mode, 128-bit key)
-from a stock TYT MD-UV390 Plus and from [OpenTYT](https://github.com/yung-megafone/OpenTYT). They are for
-working out how stock TYT radios signal TYT EP, so that OpenTYT can talk to them, and for checking any
-other TYT EP implementation.
+Radio recordings of encrypted and scrambled DMR calls from stock TYT MD-UV390 Plus radios and from
+[OpenTYT](https://github.com/yung-megafone/OpenTYT), so that anyone can check an implementation against
+real transmissions without flashing a radio. This page says how to record, name, document and check them.
+
+| Dataset | Contents |
+| --- | --- |
+| [`tyt-ep/`](tyt-ep/README.md) | **TYT EP** (the stock TYT firmware's own "Privacy: Enhanced" mode, 128-bit key): a stock D219.074 radio with five keys and OpenTYT with four of them, as 48 kS/s I/Q, dsd-fme logs, symbol captures and per-frame CSVs |
 
 > [!WARNING]
-> **Every key in this dataset is a public test key.** Anyone who has a capture and its key can listen to it.
+> **Every key in these datasets is a public test key.** Anyone who has a capture and its key can listen to it.
 > Never record with a key you use on air, and never add such a recording here.
 
 ## What is in a capture folder
 
-One folder per key, named after the key (32 hex digits):
+One folder per key, named after the key (32 hex digits for TYT EP). For each recording (`<prefix>_<key>`):
 
 ```text
 6A14C6344722573D781E4C3B063A274F/
-    TYT-EP_6A14C6344722573D781E4C3B063A274F.wav    stock TYT transmitting
-    OTEP_6A14C6344722573D781E4C3B063A274F.wav      OpenTYT transmitting
-    capture.txt                                    notes: how it was recorded (template below)
+    TYT-EP_6A14C6344722573D781E4C3B063A274F.iq48k.wav    stock TYT transmitting: 48 kS/s I/Q
+    TYT-EP_6A14C6344722573D781E4C3B063A274F.dsd.log      dsd-fme's output (-Z: every voice frame's bits)
+    TYT-EP_6A14C6344722573D781E4C3B063A274F.sym          dsd-fme symbol capture (-c: one dibit per byte)
+    TYT-EP_6A14C6344722573D781E4C3B063A274F.frames.csv   every voice frame, scrambled and unscrambled
+    OTEP_6A14C6344722573D781E4C3B063A274F.…              the same for OpenTYT transmitting
+    capture.txt                                          notes: how it was recorded (template below)
 ```
 
 | Prefix | Transmitting radio |
@@ -34,14 +40,22 @@ key with nothing on screen to show it. Check each recording with the key-check s
 
 ### File format
 
-Each `.wav` is a raw **I/Q recording** from an SDR, not audio:
+Each `.wav` is an **I/Q recording** from an SDR, not audio: 2 channels of 16-bit signed samples, I on the
+left channel and Q on the right.
 
-- 2 channels, 16-bit signed: I on the left channel, Q on the right.
-- Sample rate as stored in the WAV header (the first set is 2.4 MHz).
-- The signal is **off-centre** (about 200 kHz above the centre frequency in the first set), clear of the
-  SDR's DC spike. `capture.txt` gives the centre frequency and the offset.
+- **In this repository (`.iq48k.wav`):** 48 kS/s, the DMR carrier moved to 0 Hz and filtered to ±8 kHz.
+  This keeps everything a DMR decoder uses at about 5 MB a recording; the original wideband recordings are
+  hundreds of megabytes each, too big for git. `MDUV380_firmware/tools/iq_dsp.py narrow` makes these from a
+  wideband recording.
+- **As recorded:** at the SDR's rate (2.4 MS/s for the TYT EP set), with the signal **off-centre** (about
+  200 kHz above the centre frequency), clear of the SDR's DC spike. `capture.txt` gives the centre frequency
+  and the offset. Keep the originals; they can be shared separately (for example as release files).
 
-To decode one yourself: FM-demodulate the carrier to 48 kHz audio, then run
+`.frames.csv` columns: `index` (order in the recording), `ambe` (dsd-fme's 14 hex digits: the 49 bits then 7
+zero bits), `err_c0` and `err_c1` (errors dsd-fme corrected in the first two code words), `bits49` (the 49
+bits, b0 first, as 13 hex digits), `unscrambled49` (`bits49` XOR the verified key's mask).
+
+To decode one yourself: FM-demodulate the carrier to 48 kHz audio (`iq_dsp.py fm`), then run
 [dsd-fme](https://github.com/lwvmobile/dsd-fme) on it, for example
 `dsd-fme -fs -i call.fm.wav -s 48000 -o null -Z` (`-Z` prints every voice frame's AMBE bits). To hear the
 voice, add the key: `-5 'XXXXXXXXXXXXXXXX YYYYYYYYYYYYYYYY'`, the 32 hex digits split into two halves with
@@ -109,15 +123,16 @@ python3 MDUV380_firmware/tools/tyt_ep_capture_check.py call.wav --key 0011…EEF
 ```
 
 It needs Python 3, `numpy` (for I/Q recordings) and `dsd-fme` on the `PATH` (or `--dsd /path/to/dsd-fme`). It
-also reads 48 kHz FM-demodulated audio and dsd-fme `-Z` logs. It writes nothing beside the captures; `--work
-DIR` keeps the demodulated audio and dsd-fme logs, and `--json` gives one machine-readable line per capture.
+reads wideband or 48 kS/s I/Q, 48 kHz FM-demodulated audio, and dsd-fme `-Z` logs. It writes nothing beside
+the captures unless asked: `--work DIR` keeps the demodulated audio and dsd-fme logs, `--frames DIR` writes
+each recording's `.frames.csv`, and `--json` gives one machine-readable line per capture.
 
 It tries the key in the folder or file name, every `key =` line in the notes, any `--key`, the two public
 test keys and "no key", and prints for example:
 
 ```text
 checking 6A14C6344722573D781E4C3B063A274F/TYT-EP_6A14C6344722573D781E4C3B063A274F.wav ...
-  I/Q 2400000 Hz, 29.6 s; carrier at +200.2 kHz from centre
+  I/Q 2400000 S/s, 29.6 s; carrier at +200.2 kHz from centre
   voice frames: 558 (553 clean)
   target / source:            69520 / 420 x34
   single burst (Privacy No.): 4AF x31
@@ -148,7 +163,5 @@ against 500 random masks. A key matches only if it beats all of them, and beats 
 margin.
 
 The signalling lines show what dsd-fme read. The **single burst** value is the Privacy No. The **burst F
-raw bits** are the 32 bits a stock TYT sends in the last voice burst of each superframe. On a stock TYT,
-some of those bits change with the key even when the Privacy No. stays the same. Recording stock
-transmissions with several known keys on one Privacy No. is the most useful thing to add to this dataset
-at the moment.
+raw bits** are the 32 bits a stock TYT sends in the last voice burst of each superframe; on D219.074 they are
+the same for every key (see the [TYT EP dataset](tyt-ep/README.md)).
