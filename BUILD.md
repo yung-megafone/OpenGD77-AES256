@@ -239,18 +239,26 @@ TYT EP key (kind 3; CPS
   recovers the mask (from one frame of known speech, or statistically, since every frame reuses it) hears every
   past and future call on that key. Recorded calls replay. Use AES-256 for anything that needs to stay private.
 - `tools/tyt_ep_keystream.py <32 hex>` prints a key's mask, for comparing with captures.
+- `tools/tyt_ep_capture_check.py <capture or folder>` tells from the voice which key a recording was really
+  scrambled with (I/Q, 48 kHz FM audio or a dsd-fme log), and prints the signalling dsd-fme read. How to record
+  and document captures: [docs/captures/README.md](docs/captures/README.md).
 
-**Status (2026-12-01).**
+**Status (2026-12-04).**
 
 - **Verified:** the mask, against stock captures with three keys (`00..01` and two mixed keys, which settles the byte
   order), by ciphertext XOR plaintext and by the descrambled audio. OpenTYT **receives** a stock TYT's TYT EP calls.
   OpenTYT's transmitted voice is scrambled exactly as stock's (same mask, frame for frame), and its call tail is
   scrambled too.
-- **Not working: transmitting to a stock TYT.** A stock radio on the same channel, key and Privacy No. shows the call
-  but plays no audio, while it plays OpenTYT's AES and EP calls (as garble with a TYT EP key, so it is not checking the
-  key). Matching stock's LC, EMBs, embedded LC, late-entry bits and the exact 32 burst-F bits did not change that, nor
-  did the source ID being in its contacts. The call-start headers are the part not yet compared. Until this is fixed,
-  do not rely on TYT EP to reach stock radios.
+- **Not working: transmitting to a stock TYT.** A stock radio on the same channel and Privacy No. shows the call but
+  plays no audio, while it plays OpenTYT's AES and EP calls (as garble with a TYT EP key). OpenTYT's LC, EMBs,
+  embedded LC, late-entry bits and call-start headers match stock's, and the source ID being in its contacts made no
+  difference. Until this is fixed, do not rely on TYT EP to reach stock radios.
+- **Lead: burst F carries a key check.** Stock's 32 burst-F bits de-interleave into two 16-bit lines. The first is the
+  Privacy No. (`0x4AF` for No. 8) with non-standard parity; the second changes with the key on the same Privacy No.
+  (`D637BB7D` with ED46…, `D637BA7D` with 00…01). OpenTYT sends one fixed value, so a stock receiver would reject
+  every key but one. The earlier test that sent stock's exact bits was not on a verified matching key: captures
+  showed the stock radio still on 00…01 after later key writes (a key write is separate from the codeplug write).
+  Next: stock captures with several read-back keys on one Privacy No., to work out the check.
 - **Test-only build options** used for this (never for real use): `TYT_EP_TX_SB=<11-bit>` and `TYT_EP_TX_SB_RAW=<32-bit>`
   set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
   the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
@@ -297,6 +305,7 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | `aes_channel_key.py` | A channel's Encrypt TX setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
 | `tyt_ep_keystream.py` | Print a TYT EP key's 49-bit mask (for comparing with captures) |
+| `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `docs/captures/README.md`) |
 | `verify_codec_donor.py` | Check a codec donor without flashing |
 | `opengd77_stm32_firmware_loader.py` | Upstream DFU loader: codec merge and download (run as a separate program) |
 | `../run_loader.py` | The loader with libusb from libusb-package (for hosts without a system libusb) |
@@ -326,6 +335,11 @@ stock-TYT frames, and its key store, transmit and receive through the hook (seve
 **Key tool** (the CLI against the simulated radio in `tests/fake_radio.py`; any Python 3):
 ```sh
 cd MDUV380_firmware && python3 tests/test_key_tool.py
+```
+
+**TYT EP capture check** (`tools/tyt_ep_capture_check.py` on synthetic dsd-fme logs; any Python 3):
+```sh
+cd MDUV380_firmware && python3 tests/test_tyt_ep_capture_check.py
 ```
 
 **Desktop app** (core library and the windows, headless):
