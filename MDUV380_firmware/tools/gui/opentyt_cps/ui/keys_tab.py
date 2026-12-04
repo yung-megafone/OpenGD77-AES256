@@ -62,7 +62,7 @@ class KeysTab(QWidget):
 
         self.table = QTableWidget(keys.SLOT_MAX, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.horizontalHeaderItem(5).setToolTip("The global TX key: the key channels set to Encrypt TX: Inherit "
+        self.table.horizontalHeaderItem(5).setToolTip("The global TX key: the key channels set to Key: Inherit "
                                                       "transmit with. Read from the TX flag in the radio's key table.")
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
@@ -88,7 +88,7 @@ class KeysTab(QWidget):
         ll.addWidget(self.table, 1)
         note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
                       "(RAM): comparing them never moves key bytes. Global TX is the key for channels whose "
-                      "Encrypt TX is Inherit; a channel set to a key slot or Off overrides it. Reveal Key reads "
+                      "Key is Inherit; a channel set to a key slot or Off overrides it. Reveal Key reads "
                       "a slot's key back from the radio's flash.")
         note.setObjectName("Hint")
         note.setWordWrap(True)
@@ -184,11 +184,11 @@ class KeysTab(QWidget):
         b2 = QHBoxLayout()
         b2.setSpacing(6)
         self.tx_btn = QPushButton("Set as Global TX Key")
-        self.tx_btn.setToolTip("Channels set to Encrypt TX: Inherit transmit with this slot (aes_key_tool.py --tx-key N). "
+        self.tx_btn.setToolTip("Channels set to Key: Inherit transmit with this slot (aes_key_tool.py --tx-key N). "
                                "Channels set to a key slot or Off are not affected.")
         self.tx_btn.clicked.connect(lambda: self.set_tx(self.current_slot()))
         self.tx_off_btn = QPushButton("Global TX Key Off")
-        self.tx_off_btn.setToolTip("Channels set to Encrypt TX: Inherit transmit in clear (aes_key_tool.py --tx-key 0). "
+        self.tx_off_btn.setToolTip("Channels set to Key: Inherit transmit in clear (aes_key_tool.py --tx-key 0). "
                                    "Channels set to a key slot still encrypt.")
         self.tx_off_btn.clicked.connect(lambda: self.set_tx(0))
         b2.addWidget(self.tx_btn)

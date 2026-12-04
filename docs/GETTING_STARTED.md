@@ -261,7 +261,7 @@ lets OpenTYT **listen** to a stock TYT in its own "Enhanced" mode; talking back 
 recipe is public, so anyone who works out that pattern hears every call on that key. Treat it as keeping casual
 listeners out, not as security; use AES-256 when it matters. It also works differently from AES and EP:
 
-- Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Encrypt TX to the TYT EP slot
+- Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Key to the TYT EP slot
   (or make it the global TX key). That channel then scrambles what it sends and descrambles **every** call it hears,
   so a clear call on it comes out garbled, as on a stock TYT with privacy on. Keep clear traffic on other channels.
 - The key-ID style does not apply to TYT EP.
@@ -318,23 +318,34 @@ Every write is checked the same way and prints `VERIFIED`, or exits with status 
 
 ### On the radio
 
-Keys can also be entered on the radio itself: **Menu > Options > Crypto** (the Crypto Keys screen), then the
-slot, the algorithm, the ID style and the key. The same menu sets the **Global TX key** and, on builds with `DMR_KEY_VIEW` (the
-default), has a **View key** row that shows a stored key on screen.
+Keys can also be entered on the radio itself, under **Menu > Options > Crypto** (the Crypto Keys screen).
+Green moves on to the next step; Red goes back.
+
+1. **Pick the slot** (the list shows what each holds: AES-256, ARC4, TYT EP, or `---`).
+2. **Pick the algorithm:** AES-256, ARC4 (Enhanced Privacy) or TYT EP.
+3. **AES-256 and ARC4: pick the key ID** it sends on the air: **Plain** (the slot number) or **TYT (0xF_)**
+   (`0xF0` + the slot number, as stock TYT radios send it). TYT EP skips this step: it sends no key ID. If the
+   slot already holds a key of that algorithm, **SK2 + Green** changes just the key ID and keeps the key.
+4. **Type the key** (0–9 on the keypad, Up/Down for A–F, Left/Right to move) and press Green to save.
+
+**SK2 + Green** on a slot in the list clears it. The same menu sets the **Global TX key** and, on builds with
+`DMR_KEY_VIEW` (the default), has a **View key** step that shows a stored key on screen.
 
 ## 9. Choose which key each channel uses
 
-Each DMR channel has an **Encrypt TX** setting, in **Menu > Channel details** on the radio (with the channel
-selected):
+Each DMR channel has a **Key** setting, in **Menu > Channel details** on the radio (with the channel
+selected). Change it with Left/Right and press Green: the change is saved to the channel straight away and
+survives power-off. (The other Channel details fields still only last until power-off unless you hold SK2
+while pressing Green, as in standard OpenGD77.)
 
-| Encrypt TX | The channel transmits with |
+| Key | The channel uses |
 | --- | --- |
 | **Inherit** (default) | the **global TX key** |
-| **Key 1..15** | that slot, whatever the global TX key is |
+| **1..15** (shown with the slot's algorithm, e.g. `3 AES-256`) | that slot, whatever the global TX key is |
 | **Off** | nothing: always clear |
 
 - **One key for everything:** load it, make it the global TX key, and leave every channel on Inherit.
-- **Different keys per channel:** set each channel's Encrypt TX to its slot (for example Key 1 on channel 1
+- **Different keys per channel:** set each channel's Key to its slot (for example Key 1 on channel 1
   and Key 2 on channel 2). The global TX key then only covers channels left on Inherit.
 - **Clear channels next to encrypted ones:** set those channels to Off.
 
@@ -349,11 +360,13 @@ python3 MDUV380_firmware/tools/aes_channel_key.py --channel 5 --show
 
 Things to know:
 
-- **Receiving needs nothing per channel:** the radio decrypts any call whose key it holds (in the slot the
-  call names), on any channel. When it joins a call part-way through, it tries the channel's own TX key
-  first.
+- **AES-256 and ARC4 receive need nothing per channel:** the radio decrypts any call whose key it holds (in
+  the slot the call names), on any channel. When it joins a call part-way through, it tries the channel's
+  key first.
+- **TYT EP receive does depend on the channel:** TYT EP calls name no key, so the channel's key decides
+  (see "About TYT EP" above).
 - **Encrypted SMS** (in `full` builds) follows the same rule as voice.
-- **Analog channels and the VFO** show N/A for Encrypt TX.
+- **Analog channels and the VFO** show N/A for Key.
 - **A channel with its own DMR ID** (OpenGD77's optional per-channel DMR ID) cannot have its own key: that
   feature stores the ID in the same place. It always uses the global TX key.
 - **A channel pointing at an empty slot** transmits in clear rather than garbled.
@@ -366,7 +379,7 @@ Things to know:
 3. If the receiver hears nothing or garbled noise:
    - check both radios hold the key in the same slot: **Read All Slots** on each. The same key gives the
      same check value on any radio, so the check values should match;
-   - check the transmitting channel really encrypts (its Encrypt TX setting, or the global TX key);
+   - check the transmitting channel really encrypts (its Key setting, or the global TX key);
    - with radios from other makers, try the **Plain** key-ID style on the transmitting radio.
 
 ## 11. Updating later
@@ -437,7 +450,7 @@ All paths are relative to `MDUV380_firmware/` unless they start with `./`.
 | `tools/verify_codec_donor.py DONOR` | Check a codec donor |
 | `tools/opengd77_stm32_firmware_loader.py -s DONOR -f build/openuv380-10w.bin -m MD-UV380` | Flash with the loader directly |
 | `tools/aes_key_tool.py` | Load, verify and list keys; key-ID style; global TX key |
-| `tools/aes_channel_key.py` | A channel's Encrypt TX setting |
+| `tools/aes_channel_key.py` | A channel's Key setting |
 | `tools/dmr_reboot_dfu.py` | Send the radio to DFU mode over USB (builds with encrypted SMS) |
 | `tools/fwsym.py --check` | Check that the recorded build matches the radio |
 

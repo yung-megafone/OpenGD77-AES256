@@ -55,9 +55,11 @@ static struct
 	uint16_t keyMask;     // bit k set => keyId k (1..15) has a stored key
 	uint8_t  txKeyId;     // working copy of the global TX selector (0 = off)
 	bool     dirtyTx;     // global TX selector changed (persist on exit)
-	bool     choosing;    // algorithm chooser active (shown after GREEN on a slot)
+	bool     choosing;    // algorithm list active (shown after GREEN on a slot)
+	bool     styling;     // key-ID list active (after GREEN on AES-256 or ARC4)
 	bool     viewing;     // DEV: key viewer active (DMR_KEY_VIEW builds only)
-	uint8_t  choice;      // chooser row: 0 = AES-256, 1 = EP, 2 = ID style, 3 = View key (only when the slot holds a key)
+	uint8_t  choice;      // algorithm row: 0 = AES-256, 1 = ARC4, 2 = TYT EP, 3 = View key (only when the slot holds a key)
+	uint8_t  styleChoice; // key-ID row: 0 = Plain, 1 = TYT (0xF_)
 	uint8_t  style;       // wire key-ID style being set for the slot (DMR_KEYID_STYLE_*)
 	bool     editing;     // hex editor active
 	uint8_t  newKind;     // kind being entered: KIND_AES (64 nibbles), KIND_EP (10), KIND_TYT (32)
@@ -90,6 +92,8 @@ static void editorUpdateScreen(void);
 static void editorHandleEvent(uiEvent_t *ev);
 static void chooserUpdateScreen(void);
 static void chooserHandleEvent(uiEvent_t *ev);
+static void styleUpdateScreen(void);
+static void styleHandleEvent(uiEvent_t *ev);
 #if DMR_KEY_VIEW
 static void viewUpdateScreen(void);
 static void viewHandleEvent(uiEvent_t *ev);
@@ -115,8 +119,10 @@ menuStatus_t menuAESKeys(uiEvent_t *ev, bool isFirstRun)
 	if (isFirstRun)
 	{
 		s_aes.choosing = false;
+		s_aes.styling  = false;
 		s_aes.viewing  = false;
 		s_aes.choice   = 0;
+		s_aes.styleChoice = 0;
 		s_aes.style    = DMR_KEYID_STYLE_AUTO;
 		s_aes.editing  = false;
 		s_aes.newKind  = KIND_AES;
@@ -143,6 +149,10 @@ menuStatus_t menuAESKeys(uiEvent_t *ev, bool isFirstRun)
 		if (s_aes.editing)
 		{
 			editorHandleEvent(ev);
+		}
+		else if (s_aes.styling)
+		{
+			styleHandleEvent(ev);
 		}
 		else if (s_aes.choosing)
 		{
@@ -190,7 +200,7 @@ static void updateScreen(void)
 			if (s_aes.keyMask & (1u << keyId))
 			{
 				uint8_t kind = kindOfSlot((uint8_t)keyId);
-				value = (kind == KIND_EP) ? "EP" : ((kind == KIND_TYT) ? "TYT" : "set");
+				value = (kind == KIND_EP) ? "ARC4" : ((kind == KIND_TYT) ? "TYT EP" : "AES-256");
 			}
 			else
 			{
@@ -279,7 +289,8 @@ static void handleEvent(uiEvent_t *ev, menuStatus_t *exitCode)
 			updateScreen();
 			return;
 		}
-		// GREEN opens the algorithm chooser for this slot (AES-256 / EP / TYT EP), then the hex editor.
+		// GREEN opens the algorithm list for this slot (AES-256 / ARC4 / TYT EP), then the key-ID list
+		// (AES-256 and ARC4 only), then the hex editor.
 		// The chooser starts on the kind the slot already holds (AES-256 when empty).
 		if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
 		{
@@ -315,10 +326,12 @@ static void handleEvent(uiEvent_t *ev, menuStatus_t *exitCode)
 	}
 }
 
-// ---- chooser: slot -> AES-256 / EP / TYT EP / ID style (/ View key, dev builds) -> hex editor -------
-enum { CH_AES = KIND_AES, CH_EP = KIND_EP, CH_TYT = KIND_TYT, CH_STYLE, CH_VIEW };
-#define CH_ROW_Y0   26
-#define CH_ROW_H    12    // five rows (with View key) end above the hints at y = 88
+// ---- algorithm list: slot -> AES-256 / ARC4 / TYT EP (/ View key, dev builds) ----------------------------
+// ---- then, for AES-256 and ARC4, the key-ID list: Plain / TYT (0xF_) -> hex editor ---------------------------
+enum { CH_AES = KIND_AES, CH_EP = KIND_EP, CH_TYT = KIND_TYT, CH_VIEW };
+enum { ST_PLAIN = 0, ST_TYT = 1, ST_COUNT };
+#define CH_ROW_Y0   30
+#define CH_ROW_H    14    // four rows (with View key) end above the hints at y = 88
 
 static bool slotHasKey(void)
 {
@@ -330,51 +343,67 @@ static int chooserCount(void)
 #if DMR_KEY_VIEW
 	if (slotHasKey()) { return CH_VIEW + 1; }   // slot holds a key: offer "View key"
 #endif
-	return CH_STYLE + 1;
+	return CH_TYT + 1;
+}
+
+static const char *kindName(uint8_t kind)
+{
+	return (kind == KIND_EP) ? "ARC4" : ((kind == KIND_TYT) ? "TYT EP" : "AES-256");
 }
 
 static const char *styleName(uint8_t style)
 {
-	return (style == DMR_KEYID_STYLE_PLAIN) ? "Plain" : ((style == DMR_KEYID_STYLE_TYT) ? "0xF_" : "Auto");
+	return (style == DMR_KEYID_STYLE_PLAIN) ? "Plain" : ((style == DMR_KEYID_STYLE_TYT) ? "TYT (0xF_)" : "Auto");
 }
 
-// Cycle the key-ID style. An occupied slot is saved at once; an empty one is saved with its key.
-static void chooserCycleStyle(int dir)
+// The key-ID row to start on: the slot's stored style, with Auto shown as what it sends for this algorithm
+// (dmr_wire_key_id: 0xF0|id for AES-256, the plain id for ARC4).
+static uint8_t styleRowFor(uint8_t style, uint8_t kind)
 {
-	s_aes.style = (uint8_t)((s_aes.style + 3 + dir) % 3);
-	if (slotHasKey())
-	{
-		dmrAesSetKeyStyle(s_aes.editKeyId, s_aes.style);
-	}
+	if (style == DMR_KEYID_STYLE_PLAIN) { return ST_PLAIN; }
+	if (style == DMR_KEYID_STYLE_TYT)   { return ST_TYT; }
+	return (kind == KIND_EP) ? ST_PLAIN : ST_TYT;
+}
+
+static void openEditor(void)
+{
+	s_aes.choosing = false;
+	s_aes.styling  = false;
+	s_aes.editing  = true;
+	s_aes.editLen  = kindNibbles(s_aes.newKind);
+	s_aes.editPos  = 0;
+	memset(s_aes.nib, 0, sizeof s_aes.nib);
+	editorUpdateScreen();
 }
 
 static void chooserUpdateScreen(void)
 {
 	char title[20];
 	char row[24];
-	uint8_t cur = slotHasKey() ? dmrAesSlotAlg(s_aes.editKeyId) : 0;
+	char now[24];
 
 	displayClearBuf();
 	snprintf(title, sizeof title, "Key %d", s_aes.editKeyId);
 	displayPrintCentered(2, title, FONT_SIZE_2);
-	displayPrintCentered(14, (cur == 0) ? "slot is empty" : ((cur == DMR_EP_ALG_ID) ? "now: EP key" :
-			((cur == DMR_ALG_TYT_EP) ? "now: TYT EP key" : "now: AES-256 key")), FONT_SIZE_1);
+	if (slotHasKey())
+	{
+		snprintf(now, sizeof now, "now: %s key", kindName(kindOfSlot(s_aes.editKeyId)));
+	}
+	else
+	{
+		snprintf(now, sizeof now, "slot is empty");
+	}
+	displayPrintCentered(14, now, FONT_SIZE_1);
 
 	for (int i = 0; i < chooserCount(); i++)
 	{
-		char name[16];
-		if (i == CH_AES)        { snprintf(name, sizeof name, "AES-256"); }
-		else if (i == CH_EP)    { snprintf(name, sizeof name, "EP (RC4)"); }
-		else if (i == CH_TYT)   { snprintf(name, sizeof name, "TYT EP"); }
-		else if (i == CH_STYLE) { snprintf(name, sizeof name, "ID:%s", styleName(s_aes.style)); }
-		else                    { snprintf(name, sizeof name, "View key"); }
+		const char *name = (i == CH_VIEW) ? "View key" : kindName((uint8_t)i);
 		snprintf(row, sizeof row, "%c %s %c", (s_aes.choice == i) ? '>' : ' ', name, (s_aes.choice == i) ? '<' : ' ');
 		displayPrintCentered(CH_ROW_Y0 + i * CH_ROW_H, row, FONT_SIZE_2);
 	}
 
-	const char *hint = (s_aes.choice == CH_STYLE) ? "L/R:ID style" : ((s_aes.choice == CH_VIEW) ? "GRN:show key" : "GRN:enter key");
 	displayPrintCentered(88, "U/D: choose", FONT_SIZE_1);
-	displayPrintCentered(100, hint, FONT_SIZE_1);
+	displayPrintCentered(100, (s_aes.choice == CH_VIEW) ? "GRN:show key" : "GRN:next", FONT_SIZE_1);
 	displayPrintCentered(112, "RED:back", FONT_SIZE_1);
 
 	displayRender();
@@ -407,20 +436,6 @@ static void chooserHandleEvent(uiEvent_t *ev)
 		chooserUpdateScreen();
 		return;
 	}
-	if (s_aes.choice == CH_STYLE)
-	{
-		if (KEYCHECK_PRESS(ev->keys, KEY_RIGHT) || KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
-		{
-			chooserCycleStyle(+1);
-			chooserUpdateScreen();
-		}
-		else if (KEYCHECK_PRESS(ev->keys, KEY_LEFT))
-		{
-			chooserCycleStyle(-1);
-			chooserUpdateScreen();
-		}
-		return;
-	}
 	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
 	{
 #if DMR_KEY_VIEW
@@ -432,13 +447,82 @@ static void chooserHandleEvent(uiEvent_t *ev)
 			return;
 		}
 #endif
-		s_aes.newKind  = s_aes.choice;   // CH_AES / CH_EP / CH_TYT are the kinds
+		s_aes.newKind = s_aes.choice;   // CH_AES / CH_EP / CH_TYT are the kinds
+		if (s_aes.newKind == KIND_TYT)
+		{
+			openEditor();               // TYT EP sends no key ID: nothing to choose
+			return;
+		}
+		s_aes.styleChoice = styleRowFor(s_aes.style, s_aes.newKind);
 		s_aes.choosing = false;
-		s_aes.editing  = true;
-		s_aes.editLen  = kindNibbles(s_aes.newKind);
-		s_aes.editPos  = 0;
-		memset(s_aes.nib, 0, sizeof s_aes.nib);
-		editorUpdateScreen();
+		s_aes.styling  = true;
+		styleUpdateScreen();
+		return;
+	}
+}
+
+// Keeping the stored key is offered when the slot already holds a key of the algorithm just chosen.
+static bool styleCanKeepKey(void)
+{
+	return slotHasKey() && (kindOfSlot(s_aes.editKeyId) == s_aes.newKind);
+}
+
+static void styleUpdateScreen(void)
+{
+	char title[20];
+	char row[24];
+
+	displayClearBuf();
+	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, kindName(s_aes.newKind));
+	displayPrintCentered(2, title, FONT_SIZE_2);
+	displayPrintCentered(14, "key ID on the air", FONT_SIZE_1);
+
+	for (int i = 0; i < ST_COUNT; i++)
+	{
+		const char *name = (i == ST_PLAIN) ? "Plain" : "TYT (0xF_)";
+		snprintf(row, sizeof row, "%c %s %c", (s_aes.styleChoice == i) ? '>' : ' ', name, (s_aes.styleChoice == i) ? '<' : ' ');
+		displayPrintCentered(CH_ROW_Y0 + i * CH_ROW_H, row, FONT_SIZE_2);
+	}
+
+	displayPrintCentered(76, "GRN:enter key", FONT_SIZE_1);
+	displayPrintCentered(88, styleCanKeepKey() ? "SK2+GRN:keep key" : "U/D: choose", FONT_SIZE_1);
+	displayPrintCentered(100, styleCanKeepKey() ? "U/D: choose" : "", FONT_SIZE_1);
+	displayPrintCentered(112, "RED:back", FONT_SIZE_1);
+
+	displayRender();
+}
+
+static void styleHandleEvent(uiEvent_t *ev)
+{
+	if ((ev->events & KEY_EVENT) == 0)
+	{
+		return;
+	}
+
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_RED))
+	{
+		s_aes.styling  = false;
+		s_aes.choosing = true;
+		chooserUpdateScreen();
+		return;
+	}
+	if (KEYCHECK_PRESS(ev->keys, KEY_DOWN) || KEYCHECK_PRESS(ev->keys, KEY_UP))
+	{
+		s_aes.styleChoice = (uint8_t)((s_aes.styleChoice + 1) % ST_COUNT);
+		styleUpdateScreen();
+		return;
+	}
+	if (KEYCHECK_SHORTUP(ev->keys, KEY_GREEN))
+	{
+		s_aes.style = (s_aes.styleChoice == ST_PLAIN) ? DMR_KEYID_STYLE_PLAIN : DMR_KEYID_STYLE_TYT;
+		if (BUTTONCHECK_DOWN(ev, BUTTON_SK2) && styleCanKeepKey())
+		{
+			dmrAesSetKeyStyle(s_aes.editKeyId, s_aes.style);   // the key stays; only its ID style changes
+			s_aes.styling = false;
+			updateScreen();
+			return;
+		}
+		openEditor();                    // the style is saved with the key
 		return;
 	}
 }
@@ -454,7 +538,7 @@ static void viewUpdateScreen(void)
 	int nbytes = (kind == 2) ? DMR_EP_KEY_BYTES : ((kind == 3) ? DMR_TYT_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
 
 	displayClearBuf();
-	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, (kind == 2) ? "EP" : ((kind == 3) ? "TYT EP" : "AES-256"));
+	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, (kind == 2) ? "ARC4" : ((kind == 3) ? "TYT EP" : "AES-256"));
 	displayPrintCentered(2, (kind == 0) ? "slot empty" : title, FONT_SIZE_2);
 
 	for (int r = 0; r < GRID_ROWS && (r * GRID_COLS / 2) < nbytes && kind != 0; r++)
@@ -484,7 +568,7 @@ static void viewUpdateScreen(void)
 		uint8_t alg  = (kind == 2) ? DMR_EP_ALG_ID : DMR_ALG_AES256;
 		uint8_t sty  = dmrAesKeyStyle(s_aes.editKeyId);
 		char sig[24];
-		snprintf(sig, sizeof sig, "TX ID:%s 0x%02X", styleName(sty), dmr_wire_key_id(alg, s_aes.editKeyId, sty));
+		snprintf(sig, sizeof sig, "ID %s: 0x%02X", styleName(sty), dmr_wire_key_id(alg, s_aes.editKeyId, sty));
 		displayPrintCentered(88, sig, FONT_SIZE_1);
 	}
 
@@ -512,8 +596,7 @@ static void editorUpdateScreen(void)
 	char title[20];
 
 	displayClearBuf();
-	snprintf(title, sizeof title, (s_aes.newKind == KIND_EP) ? "Enter EP Key %d" :
-			((s_aes.newKind == KIND_TYT) ? "TYT EP Key %d" : "Enter Key %d"), s_aes.editKeyId);
+	snprintf(title, sizeof title, "Key %d %s", s_aes.editKeyId, kindName(s_aes.newKind));
 	displayPrintCentered(2, title, FONT_SIZE_2);
 	displayPrintCentered(14, (s_aes.newKind == KIND_EP) ? "40-bit: 10 hex" :
 			((s_aes.newKind == KIND_TYT) ? "128-bit: 32 hex" : "as in TYT CPS"), FONT_SIZE_1);

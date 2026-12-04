@@ -699,8 +699,9 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						else
 						{
 							uint8_t alg = dmrAesSlotAlg(tmpChannel.encrypt);
-							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, (alg == DMR_EP_ALG_ID) ? "Key %u EP" :
-									((alg == DMR_ALG_TYT_EP) ? "Key %u TYT" : "Key %u"), tmpChannel.encrypt);
+							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u %s", tmpChannel.encrypt,
+									(alg == DMR_EP_ALG_ID) ? "ARC4" : ((alg == DMR_ALG_TYT_EP) ? "TYT EP" :
+									((alg == 0) ? "empty" : "AES-256")));
 						}
 						break;
 					case CH_DETAILS_DMR_FORCE_DMO:
@@ -1849,7 +1850,28 @@ static bool saveChanges(uiEvent_t *ev)
 		codeplugUtilConvertStringToBuf(channelName, (char *)&tmpChannel.name, 16);
 	}
 
+	// The channel's key (the codeplug encrypt byte) is a setting people expect to keep, unlike the
+	// other quick edits here, which last until power-off unless SK2 is held. So a key change is
+	// written to the codeplug on a plain GREEN too: that byte only, into the stored channel, leaving
+	// every other field as stored (an SK2 + GREEN save below still writes the whole channel).
+	bool channelKeyChanged = ((uiDataGlobal.currentSelectedChannelNumber != CH_DETAILS_VFO_CHANNEL) &&
+			(tmpChannel.encrypt != currentChannelData->encrypt) &&
+			(codeplugChannelGetFlag(&tmpChannel, CHANNEL_FLAG_OPTIONAL_DMRID) == 0));
+
 	memcpy(currentChannelData, &tmpChannel, CODEPLUG_CHANNEL_DATA_STRUCT_SIZE); // Leave channel's NOT_IN_CODEPLUG_flag out of the copy
+
+	if (channelKeyChanged && !(ev->events & FUNCTION_EVENT) && !BUTTONCHECK_DOWN(ev, BUTTON_SK2) &&
+			!settingsIsOptionBitSet(BIT_CHANNELS_ARE_READ_ONLY))
+	{
+		CodeplugChannel_t stored;
+
+		codeplugChannelGetDataForIndex(uiDataGlobal.currentSelectedChannelNumber, &stored);
+		if (codeplugChannelGetFlag(&stored, CHANNEL_FLAG_OPTIONAL_DMRID) == 0) // the byte holds a DMR ID otherwise
+		{
+			stored.encrypt = tmpChannel.encrypt;
+			codeplugChannelSaveDataForIndex(uiDataGlobal.currentSelectedChannelNumber, &stored);
+		}
+	}
 
 	// uiDataGlobal.currentSelectedChannelNumber is -1 when in VFO mode
 	// But the VFO is stored in the nonVolatile settings, and not saved back to the codeplug

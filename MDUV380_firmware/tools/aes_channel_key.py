@@ -7,7 +7,8 @@ channel (the firmware resolves it at key-up, falling back to the global TX key):
     1..15  = encrypt TX on this channel with that AES key slot
     0xFF   = force CLEAR (unencrypted) TX on this channel, overriding the global selector
 
-RX is unaffected (it auto-decrypts any call whose key id is loaded, on any channel).
+AES-256 and ARC4 receive are unaffected (the radio decrypts any call whose key id is loaded, on any
+channel). TYT EP calls carry no key id, so a channel set to a TYT EP slot also descrambles with it on receive.
 
 The per-channel byte is honoured only when the channel does NOT use a per-channel
 "optional DMR ID" (that feature repurposes the same byte to hold the DMR ID). If a key

@@ -52,7 +52,7 @@ For the selected slot:
 - **Reveal Key:** read the slot's key back from the radio's flash into the key field, after asking. It is
   never written to the console or log. (The radio's ordinary flash read makes this possible for anyone with
   the radio and a cable: see the guide's security notes.)
-- **Set as Global TX Key / Global TX Key Off:** the key channels set to Encrypt TX: Inherit transmit with.
+- **Set as Global TX Key / Global TX Key Off:** the key channels set to Key: Inherit transmit with.
   A channel set to its own key slot, or to Off, ignores it. BUILD.md, "Which key a channel transmits with",
   has the details.
 

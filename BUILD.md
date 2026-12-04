@@ -186,7 +186,8 @@ The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, th
 of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
 with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
 stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
-contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, ID style, key).
+contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, then the key ID for AES-256
+and ARC4, then the key; see the getting-started guide).
 
 **View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
 Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
@@ -233,7 +234,7 @@ TYT EP key (kind 3; CPS
   algorithm 5 / key `0xF0|slot`, which is **not** what stock sends. Nothing on the air names TYT EP, so a slot's
   algorithm is the internal `DMR_ALG_TYT_EP` (`0xE1`), never read from the air, and the AES path never engages on
   these calls (it needs the Privacy bit).
-- **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Encrypt TX slot,
+- **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Key slot,
   or the global TX key on Inherit) is a TYT EP key, every voice call on that channel that is not a signalled AES/EP
   call is descrambled. A clear call on such a channel comes out garbled, as on a stock radio with privacy on.
 - **It is weak.** The 128-bit key only selects a 49-bit mask, and the AES key that does it is public, so whoever
@@ -273,23 +274,25 @@ slot on every radio.
 accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
 tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
 
-**Which key a channel transmits with.** Each DMR channel has an **Encrypt TX** setting (Menu > Channel details):
+**Which key a channel transmits with.** Each DMR channel has a **Key** setting (Menu > Channel details; the codeplug
+channel's `encrypt` byte). A change there is written to the codeplug on a plain Green (that byte only, into the stored
+channel), unlike the menu's other fields, which need SK2 + Green to be saved:
 
-| Encrypt TX | The channel transmits with |
+| Key | The channel transmits with |
 |---|---|
 | Inherit (default) | the **global TX key** |
-| Key 1..15 | that key slot, whatever the global TX key is |
+| 1..15 | that key slot, whatever the global TX key is |
 | Off | nothing: always clear |
 
 The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Options > Crypto > Global TX key, or with
 "Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
 but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
-different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Encrypt TX set to its slot.
+different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Key set to its slot.
 Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
 and when it joins a call part-way through it tries the channel's own TX key first.
 
 Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
-the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
+the same codeplug byte), so it always inherits; Key shows N/A there and on analog channels and the VFO. A
 channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
 table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
 the radio's Crypto Keys menu shows it too.
@@ -302,7 +305,7 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | --- | --- |
 | `gui/run_gui.py` | The OpenTYT CPS extension: keys, donor check, build, flash, console (see `gui/README.md`) |
 | `aes_key_tool.py` | Load AES-256 / EP keys with verification, key-ID style, global TX key, `--show`; also a Python library |
-| `aes_channel_key.py` | A channel's Encrypt TX setting (CPS `0x82` set, `0x83` get) |
+| `aes_channel_key.py` | A channel's Key setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
 | `tyt_ep_keystream.py` | Print a TYT EP key's 49-bit mask (for comparing with captures) |
 | `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `captures/README.md`) |
