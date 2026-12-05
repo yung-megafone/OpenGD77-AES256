@@ -7,6 +7,7 @@
  * Verifies the crypto is bit-exact before integrating into OpenGD77.
  */
 #include "dmr_aes.h"
+#include "dmr_ep.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -61,10 +62,31 @@ int main(void) {
     dmr_aes_crypt_frame(&rx, voice, 9, 0);               /* decrypt */
     eq("OFB round-trip (decrypt==original)", voice, orig, 9);
 
-    /* 4) PI build/parse round-trip */
-    printf("  %s PI parse (alg=%02X key=%u mi=%08X)\n",
-           (pi.valid && pi.alg_id==DMR_ALG_AES256 && pi.key_id==3 && pi.mi==0x12345678u)
+    /* 4) PI build/parse round-trip. The PI carries the ON-AIR key ID: AES-256 in the AUTO style sends
+     *    0xF0|slot, as a stock TYT does (slot 3 -> 0xF3); RX maps it back to the slot (the OFB round trip
+     *    above decrypts with it). */
+    printf("  %s PI parse (alg=%02X key=%02X mi=%08X)\n",
+           (pi.valid && pi.alg_id==DMR_ALG_AES256 && pi.key_id==0xF3 && pi.mi==0x12345678u)
              ? "PASS" : (fails++,"FAIL"), pi.alg_id, pi.key_id, pi.mi);
+
+    /* 4b) the wire key-ID styles: PLAIN sends the slot, TYT sends 0xF0|slot, AUTO picks per algorithm
+     *     (AES-256 -> 0xF0|slot, Enhanced Privacy -> the plain slot, as a Motorola PI header does). */
+    {
+        static const struct { uint8_t alg, style, want; const char *what; } c[] = {
+            { DMR_ALG_AES256, DMR_KEYID_STYLE_PLAIN, 0x03, "AES-256 PLAIN" },
+            { DMR_ALG_AES256, DMR_KEYID_STYLE_TYT,   0xF3, "AES-256 TYT" },
+            { DMR_ALG_AES256, DMR_KEYID_STYLE_AUTO,  0xF3, "AES-256 AUTO" },
+            { DMR_EP_ALG_ID,  DMR_KEYID_STYLE_AUTO,  0x03, "EP AUTO" },
+            { DMR_EP_ALG_ID,  DMR_KEYID_STYLE_TYT,   0xF3, "EP TYT" },
+        };
+        for (size_t i = 0; i < sizeof c / sizeof c[0]; i++)
+        {
+            dmr_pi_build_style(c[i].alg, 3, 0x12345678u, c[i].style, pib);
+            dmr_pi_parse(pib, 7, &pi);
+            printf("  %s PI key ID %s (got %02X, exp %02X)\n",
+                   (pi.valid && pi.key_id == c[i].want) ? "PASS" : (fails++, "FAIL"), c[i].what, pi.key_id, c[i].want);
+        }
+    }
 
     /* 5) Bit-domain VOICE decrypt vs DSD-FME ground truth (real on-air capture,
      *    KEY1 in radio/CPS order, IV 174E6042..., superframe frames vc=0,1,17). DSD-FME
