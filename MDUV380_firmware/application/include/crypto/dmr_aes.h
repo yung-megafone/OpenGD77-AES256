@@ -22,7 +22,8 @@ extern "C" {
 
 #define DMR_AES_KEY_BYTES   32      /* AES-256 */
 #define DMR_AES_IV_BYTES    16
-#define DMR_AES_MAX_KEYS    16      /* key slots, indexed by PI KEY ID */
+#define DMR_KEY_RECORDS     64      /* key records 1..64 (0 = none): the key store's records */
+#define DMR_AES_MAX_KEYS    (DMR_KEY_RECORDS + 1)   /* key table size, indexed by record number */
 
 /* Place AES state in CCM RAM, not main RAM: main SRAM is the tighter budget.
  * (Originally done because the AMBE codec blob was thought to hardcode its ambebuffer_*
@@ -51,30 +52,44 @@ typedef struct {
     uint32_t mi;                       /* current 32-bit MI (advances per superframe) */
     uint8_t  iv[DMR_AES_IV_BYTES];     /* current 128-bit OFB IV (derived from mi) */
     uint8_t  alg_id;
-    uint8_t  key_id;
+    uint8_t  key_id;   /* the key ID on the air (PI header, burst-F EMB) */
+    uint8_t  rec;      /* the key record in use (1..DMR_KEY_RECORDS), 0 if none */
 } dmr_aes_ctx_t;
 
-/* ---- key store ---------------------------------------------------------- */
-/* Load a 32-byte key into a slot (0..DMR_AES_MAX_KEYS-1). Returns 0 on success. */
-int  dmr_aes_set_key(uint8_t slot, const uint8_t key[DMR_AES_KEY_BYTES]);
-void dmr_aes_clear_keys(void);
-/* Lowest loaded key slot, or -1 if none (late-entry bootstrap key fallback). */
-int  dmr_aes_first_keyid(void);
-
-/* Enhanced Privacy (RC4) keys share the 1..15 slot numbering with the AES keys but live in a
- * separate store: a slot holds an AES key OR an EP key, never both (the key table's type field
- * decides). Cipher core: dmr_ep.h. */
-int  dmr_aes_set_key_ep(uint8_t slot, const uint8_t key5[5]);
-/* TYT Basic Privacy (16-bit) keys: a third parallel store, same slot numbering. Cipher core:
- * tyt_bp.h. DMR_TYT_BP_ALG_ID is an INTERNAL marker for dmr_aes_slot_alg(): TYT BP has no PI
- * header, so it never goes on the air and must not collide with a real PI alg id. */
+/* ---- key table ---------------------------------------------------------- */
+/* Key records 1..DMR_KEY_RECORDS in RAM (loaded from the key store, crypto/keystore.h). Each has a kind,
+ * the key ID it is known by on the air, and the key. Kinds match the key store's (KS_KIND_*). */
+#define DMR_KEY_NONE    0
+#define DMR_KEY_AES256  1
+#define DMR_KEY_ARC4    2   /* Motorola Enhanced Privacy / DMRA ARC4 */
+#define DMR_KEY_TYT_EP  3
+#define DMR_KEY_TYT_BP  4
+/* TYT Basic Privacy has no PI header, so its algorithm id is an INTERNAL marker for dmr_aes_slot_alg():
+ * never transmitted, and must not collide with a real PI alg id. */
 #define DMR_TYT_BP_ALG_ID 0x0B
-int  dmr_aes_set_key_bp(uint8_t slot, const uint8_t key2[2]);
-/* The slot's BP key as a number (key2[0] high byte), or -1 if the slot holds no BP key. */
-int32_t dmr_aes_bp_key(uint8_t key_id);
-/* Algorithm class of the key loaded in a slot (a 0xF0|id wire id is accepted):
- * DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_TYT_BP_ALG_ID, or 0 if the slot is empty. */
-uint8_t dmr_aes_slot_alg(uint8_t key_id);
+
+int      dmr_keys_set(uint8_t rec, uint8_t kind, uint8_t wire_id, const uint8_t *key);   /* 0 on success */
+void     dmr_keys_set_wire_id(uint8_t rec, uint8_t wire_id);
+uint8_t  dmr_keys_kind(uint8_t rec);        /* DMR_KEY_*, DMR_KEY_NONE if empty or out of range */
+uint8_t  dmr_keys_wire_id(uint8_t rec);
+const uint8_t *dmr_keys_key(uint8_t rec);   /* the key bytes, or NULL */
+const uint8_t *dmr_keys_tyt_mask(uint8_t rec);   /* a TYT EP record's 7-byte voice mask, or NULL */
+/* The record a received PI (algorithm, key ID) names, 0 if none. Exact key ID first, then 0xF0|n == n. */
+uint8_t  dmr_keys_find(uint8_t alg_id, uint8_t wire_id);
+void     dmr_aes_clear_keys(void);
+
+/* Per-kind loaders (bench, tests) with each kind's default key ID. Return 0 on success. */
+int  dmr_aes_set_key(uint8_t rec, const uint8_t key[DMR_AES_KEY_BYTES]);
+int  dmr_aes_set_key_ep(uint8_t rec, const uint8_t key5[5]);
+int  dmr_aes_set_key_bp(uint8_t rec, const uint8_t key2[2]);
+int  dmr_aes_set_key_tyt(uint8_t rec, const uint8_t key16[16]);
+/* Lowest record holding an AES-256 or ARC4 key, or -1 (late-entry bootstrap key fallback). */
+int  dmr_aes_first_keyid(void);
+/* A TYT BP record's key as a number (key[0] high byte), or -1. */
+int32_t dmr_aes_bp_key(uint8_t rec);
+/* Algorithm of a record: DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_ALG_TYT_EP (0xE1, internal),
+ * DMR_TYT_BP_ALG_ID (0x0B, internal), or 0 if empty. */
+uint8_t dmr_aes_slot_alg(uint8_t rec);
 
 /* ---- PI header ---------------------------------------------------------- */
 /* Parse a 12-byte (or longer) post-FEC PI byte buffer. Returns 1 if usable. */
@@ -94,10 +109,12 @@ uint8_t dmr_wire_key_id(uint8_t alg_id, uint8_t key_id, uint8_t style);
 void    dmr_pi_build_style(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t style, uint8_t *pi_out7);
 
 /* ---- stream lifecycle --------------------------------------------------- */
-/* RX: start from a received PI header (selects key by key_id, seeds MI/IV). */
+/* RX: start from a received PI header (finds the record by algorithm + key ID, seeds MI/IV). */
 int  dmr_aes_rx_init(dmr_aes_ctx_t *c, const dmr_pi_t *pi);
-/* TX: start a new encrypted call. mi_seed should be random (e.g. STM32 RNG). */
-int  dmr_aes_tx_init(dmr_aes_ctx_t *c, uint8_t alg_id, uint8_t key_id, uint32_t mi_seed);
+/* RX without a PI header (late entry): use record rec with its own algorithm. */
+int  dmr_aes_rx_init_rec(dmr_aes_ctx_t *c, uint8_t rec, uint32_t mi);
+/* TX: start a new encrypted call with record rec. mi_seed should be random (e.g. STM32 RNG). */
+int  dmr_aes_tx_init(dmr_aes_ctx_t *c, uint8_t alg_id, uint8_t rec, uint32_t mi_seed);
 
 /* Call once per voice SUPERFRAME (before processing its frames): regenerates the
  * 128-bit IV from the current MI, then advances MI for the next superframe.
@@ -166,8 +183,8 @@ void dmr_sms_ecb_decrypt(uint8_t *payload, int len, const uint8_t key[32]);
 int  dmr_sms_rx_decrypt(uint8_t *pdu, int pdu_len, const uint8_t key[32], char *out, int out_max);
 int  dmr_sms_text_from_plaintext(const uint8_t *pdu, int pdu_len, char *out, int out_max);
 
-int  dmr_aes_sms_decrypt(uint8_t key_id, uint8_t *pdu, int pdu_len, char *out, int out_max);
-const uint8_t *dmr_aes_key_ptr_ep(uint8_t key_id); /* 5-byte Enhanced Privacy key for a loaded EP slot, or NULL */
-const uint8_t *dmr_aes_key_ptr(uint8_t key_id);   /* 32-byte key for a loaded slot, or NULL */
+int  dmr_aes_sms_decrypt(uint8_t rec, uint8_t *pdu, int pdu_len, char *out, int out_max);
+const uint8_t *dmr_aes_key_ptr_ep(uint8_t rec); /* 5-byte ARC4 key of an ARC4 record, or NULL */
+const uint8_t *dmr_aes_key_ptr(uint8_t rec);    /* 32-byte key of an AES-256 record, or NULL */
 
 #endif /* DMR_AES_H */

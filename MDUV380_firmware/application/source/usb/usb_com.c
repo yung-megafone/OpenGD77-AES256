@@ -1841,7 +1841,7 @@ static void cpsHandleCommand(void)
 			}
 			break;
 		case 0x82: // SUB set per-channel AES key: [2..3]=channel index (LE, 1-based), [4]=encrypt
-			{          // encrypt: 0=inherit global TX key, 1..15=AES key slot, 0xFF=force clear
+			{          // encrypt: 0=inherit global TX key, 1..64=key record, 0xFF=force clear
 				int chIdx = com_requestbuffer[2] | (com_requestbuffer[3] << 8);
 				if ((chIdx >= 1) && (chIdx <= CODEPLUG_CHANNELS_MAX))
 				{

@@ -412,7 +412,7 @@ int dmrSmsEncryptEnabled(void)
 
 /* AES TX key for the current channel — a mirror of hrc6000ResolveAesTxKeyId (HR-C6000.c) so
  * SMS encryption follows the exact same per-channel logic as voice: the global TX selector,
- * overridden by the channel encrypt byte (0xFF -> clear, 1..15 -> key slot, 0 -> inherit).
+ * overridden by the channel encrypt byte (0xFF -> clear, 1..64 -> key record, 0 -> inherit).
  * Byte 41 is shared with optional-DMR-ID, which wins (then the channel isn't an encrypt slot). */
 static uint8_t smsResolveTxKeyId(void)
 {

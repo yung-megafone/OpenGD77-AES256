@@ -76,8 +76,8 @@ int main(void)
     CHECK(out[0] == 1 && out[3] == 1 && (unsigned)(out[4] << 8 | out[5]) == ref16(key, 32), "key survives reload from flash");
 
     dmrAesKeyCheck(0, out);  CHECK(out[0] == 0 && out[3] == 0, "slot 0 rejected");
-    dmrAesKeyCheck(16, out); CHECK(out[0] == 0 && out[3] == 0, "slot 16 rejected");
-    CHECK(dmrAesStoreKey(0, key) == 0 && dmrAesStoreKey(16, key) == 0, "store rejects bad slots");
+    dmrAesKeyCheck(65, out); CHECK(out[0] == 0 && out[3] == 0, "record 65 rejected");
+    CHECK(dmrAesStoreKey(0, key) == 0 && dmrAesStoreKey(65, key) == 0, "store rejects bad records");
 
     /* ---- key-ID style ---------------------------------------------------------------------------- */
     CHECK(dmr_wire_key_id(DMR_ALG_AES256, 3, DMR_KEYID_STYLE_AUTO)  == 0xF3, "AUTO AES -> 0xF3 (TYT scheme, the fork default)");
@@ -111,8 +111,8 @@ int main(void)
     dmrAesKeyCheck(8, out); CHECK(out[6] == DMR_KEYID_STYLE_TYT, "TX flag moves leave style alone");
     s_failWrites = 1; CHECK(dmrAesSetTxKeyId(8) == 0, "failed TX key write reported"); s_failWrites = 0;
     CHECK(dmrAesSetTxKeyId(0) == 1 && dmrAesTxKeyId() == 0, "TX key 0 = encrypted TX off");
-    CHECK(dmrAesSetTxKeyId(16) == 0, "TX key 16 rejected");
-    CHECK(dmrAesSetKeyStyle(8, 3) == 0 && dmrAesSetKeyStyle(0, 1) == 0 && dmrAesSetKeyStyle(16, 1) == 0, "bad style / slot rejected");
+    CHECK(dmrAesSetTxKeyId(65) == 0, "TX record 65 rejected");
+    CHECK(dmrAesSetKeyStyle(8, 3) == 0 && dmrAesSetKeyStyle(0, 1) == 0 && dmrAesSetKeyStyle(65, 1) == 0, "bad style / record rejected");
     s_failWrites = 1; CHECK(dmrAesSetKeyStyle(8, DMR_KEYID_STYLE_PLAIN) == 0, "failed style write reported"); s_failWrites = 0;
     CHECK(dmrAesClearKey(7) == 1, "clear slot 7");
     dmrAesKeyCheck(7, out); CHECK(out[0] == 0 && out[6] == DMR_KEYID_STYLE_AUTO, "clearing resets the style to AUTO");
@@ -135,6 +135,34 @@ int main(void)
                 dmrAesTxEnd();
             }
         }
+    }
+
+    /* Records above 15, editable on-air key IDs, and RX lookup by (algorithm, exact key ID) */
+    {
+        uint8_t k2[32], pi[7], sb[4], want[4];
+        ks_info_t info;
+        memset(k2, 0x5C, sizeof k2);
+        CHECK(dmrAesStoreKey(40, k2) == 1 && dmrAesSlotAlg(40) == DMR_ALG_AES256, "record 40 holds an AES key");
+        CHECK(dmrAesStoreKey(64, key) == 1 && dmrAesSlotAlg(64) == DMR_ALG_AES256, "record 64 (last) usable");
+        CHECK(dmrAesSetKeyWireId(40, 200) == 1 && dmrAesKeyWireId(40) == 200, "record 40 sends key ID 200");
+        CHECK(dmrAesSetKeyName(40, "Fire") == 1 && dmrAesKeyInfo(40, &info) && strcmp(info.name, "Fire") == 0 &&
+              info.meta.keyId == 200, "name and key ID read back");
+        CHECK(dmr_keys_find(DMR_ALG_AES256, 200) == 40, "RX: key ID 200 finds record 40");
+        CHECK(dmr_keys_find(DMR_EP_ALG_ID, 200) == 0, "RX: same ID, other algorithm, not found");
+        CHECK(dmr_keys_find(DMR_ALG_AES256, 199) == 0, "RX: unknown key ID not found");
+        dmrAesInit(); dmrAesLoadKeys();
+        CHECK(dmrAesKeyWireId(40) == 200 && dmr_keys_find(DMR_ALG_AES256, 200) == 40, "key ID survives a reboot");
+        CHECK(dmrAesStoreKey(40, key) == 1 && dmrAesKeyWireId(40) == 200, "replacing the key keeps its ID");
+
+        dmrAesTxStart(40, 0x11223344u);
+        CHECK(dmrAesTxBuildPI(pi) == 7 && pi[2] == 200, "TX PI header carries 200");
+        dmr_emb_sb_build(200, (uint8_t)(DMR_ALG_AES256 & 7), want);
+        CHECK(dmrAesTxEmbSb(sb) == 1 && memcmp(sb, want, 4) == 0, "TX burst-F block carries 200");
+        dmrAesTxEnd();
+
+        CHECK(dmrAesSetTxKeyId(64) == 1 && dmrAesTxKeyId() == 64, "global TX can be record 64");
+        CHECK(dmrAesClearKey(64) == 1 && dmrAesTxKeyId() == 0, "deleting the TX record turns encrypted TX off");
+        CHECK(dmrAesClearKey(40) == 1 && dmr_keys_find(DMR_ALG_AES256, 200) == 0, "deleted record no longer found");
     }
 
     printf(fails ? "key check: %d FAILED\n" : "key check: all passed\n", fails);

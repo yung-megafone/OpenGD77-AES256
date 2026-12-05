@@ -31,7 +31,7 @@
  * the fork's OpenGD77 custom-data AESK header (below); its block size is unchanged. */
 #define AESK_HDR_LEN   8
 #define AESK_ENTRY_LEN 36
-#define AESK_SLOTS     DMR_AES_MAX_KEYS
+#define AESK_SLOTS     16                  /* the legacy AESK custom-data block (read once, at import) */
 #define AESK_BLOCK_LEN (AESK_HDR_LEN + AESK_SLOTS * AESK_ENTRY_LEN)
 
 /* Stock key-table geometry (raw SPI-flash addresses; SPI_Flash_read/write take them
@@ -95,7 +95,7 @@ static int           s_rxPredReal DMR_AES_CCM;   /* 1 = s_rxNextMi descends from
                                                   * crc-valid late entry), not from the zeroed boot state */
 static uint32_t      s_rxInitMi DMR_AES_CCM;     /* the current call's CONSTANT initial MI (from its PI) */
 static uint8_t       s_rxFrag[7][3] DMR_AES_CCM; /* Late-Entry MI fragment nibbles read from the AMBE bits */
-static uint8_t       s_rxKeyId DMR_AES_CCM;      /* keyId of the last successful seed (late-entry bootstrap fallback) */
+static uint8_t       s_rxKeyId DMR_AES_CCM;      /* key record of the last successful seed (late-entry bootstrap fallback) */
 static int           s_rxPiSeeded DMR_AES_CCM;   /* 1 = call seeded from the chip PI-LC (use pure self-advance,
                                                   * stable & RF-independent); 0 = late-entry-bootstrapped rapid call
                                                   * (adopt diverging late entries so a wrong bootstrap self-corrects) */
@@ -115,9 +115,7 @@ static int           s_rxLcPrivacy DMR_AES_CCM;   /* ...and its service options 
  * buffer instead of three per-function statics keeps CCM usage down. */
 static uint8_t       s_aesBlk[AESK_BLOCK_LEN] DMR_AES_CCM;
 static uint32_t      s_txPiMi DMR_AES_CCM;   /* MI to advertise in the PI header (the call's initial MI) */
-static uint8_t       s_keyStyle[16] DMR_AES_CCM;  /* per-slot wire key-ID style, read from the AESK block at load */
-static uint8_t       s_txStyle DMR_AES_CCM;       /* style of the key the current TX call uses */
-static uint8_t       s_txKeyId DMR_AES_CCM;  /* selected TX key (AESK header byte 5); 0 = enc TX off */
+static uint8_t       s_txKeyId DMR_AES_CCM;  /* global TX key record (key store); 0 = enc TX off */
 static uint32_t      s_txFrameCnt DMR_AES_CCM; /* free-running encoded voice frame index (encode==transmit order) */
 static int           s_txIvReady DMR_AES_CCM;  /* 0 = generate IV from s_tx.mi on the next encoded frame */
 static uint32_t      s_txNextMi DMR_AES_CCM;   /* LFSR-advanced MI for the next TX superframe */
@@ -135,12 +133,9 @@ static uint16_t      s_txBpGamma DMR_AES_CCM;
 static uint32_t      s_txBpCnt DMR_AES_CCM;       /* encoded codewords this call (burst position = cnt % 3) */
 static int           s_ksOpened DMR_AES_CCM;      /* ks_init() has run (and the one-time stock import with it) */
 /* TYT EP: no PI header, no Privacy bit, no late-entry MI, so none of the s_rx/s_tx stream state above applies.
- * A slot's 49-bit mask is computed once at key load (foreground); the ISR paths only XOR. */
-static uint8_t       s_tytKey[DMR_AES_MAX_KEYS][DMR_TYT_EP_KEY_BYTES] DMR_AES_CCM;   /* RAM copy, for the key check */
-static uint8_t       s_tytMask[DMR_AES_MAX_KEYS][DMR_TYT_EP_MASK_BYTES] DMR_AES_CCM;
-static uint16_t      s_tytHave DMR_AES_CCM;     /* bit k set => slot k holds a TYT EP key */
+ * A record's 49-bit mask is computed once at key load (dmr_keys_set); the ISR paths only XOR. */
 static int           s_tytTxActive DMR_AES_CCM; /* the current TX call scrambles with TYT EP */
-static uint8_t       s_tytTxSlot DMR_AES_CCM;
+static uint8_t       s_tytTxSlot DMR_AES_CCM;     /* key record of the TYT EP TX call */
 
 /* Per-superframe RX setup for the active (or predicted) algorithm. Reads s_rx.mi (the MI of the
  * superframe being ENTERED) and sets s_rxNextMi (the next superframe's MI, which the Late-Entry
@@ -347,9 +342,6 @@ void dmrAesInit(void)
     memset(s_txFrag, 0, sizeof s_txFrag);
     memset(s_rxEpKs, 0, sizeof s_rxEpKs);
     memset(s_txEpKs, 0, sizeof s_txEpKs);
-    memset(s_tytKey, 0, sizeof s_tytKey);
-    memset(s_tytMask, 0, sizeof s_tytMask);
-    s_tytHave = 0;
     s_tytTxActive = 0;
     s_tytTxSlot = 0;
 #ifdef DMR_AES_DIAG_PATTERN
@@ -483,8 +475,8 @@ void dmrAesSetKeyRamBp(uint8_t keyId, const uint8_t *key2)
 /* ---- key store (crypto/keystore.h) --------------------------------------------------------------
  *
  * Keys live in the OpenTYT key store: 64 typed records in their own SPI-flash sectors, wrapped under a
- * key derived from this radio's chip ID. The record number is what a channel's key byte and the global
- * TX selection point at; for now records 1..15 are the radio's key slots (STOCK_KEY_MIN_ID..MAX_ID).
+ * key derived from this radio's chip ID. The record number (1..64) is what a channel's key byte and the
+ * global TX selection point at; each record carries the key ID it is known by on the air.
  * The kinds are numbered alike here and in the store (KEYKIND_x == KS_KIND_x). */
 _Static_assert(KEYKIND_AES == KS_KIND_AES256 && KEYKIND_EP == KS_KIND_ARC4 &&
                KEYKIND_TYT_EP == KS_KIND_TYT_EP && KEYKIND_BP == KS_KIND_TYT_BP, "key kinds must match");
@@ -564,34 +556,21 @@ static void ksOpen(void)
     }
 }
 
-/* Load keys into the RAM store from the key store. Called at boot (eager) and after every key edit. */
+/* Load every key record into the RAM key table. Called at boot (eager) and after every key edit. */
 void dmrAesLoadKeys(void)
 {
     uint8_t key[KS_KEY_MAX];
     ksOpen();
     s_keysLoaded = 1;
     dmr_aes_clear_keys();
-    memset(s_keyStyle, 0, sizeof s_keyStyle);
-    memset(s_tytKey, 0, sizeof s_tytKey);
-    memset(s_tytMask, 0, sizeof s_tytMask);
-    s_tytHave = 0;
-    for (uint8_t id = STOCK_KEY_MIN_ID; id <= STOCK_KEY_MAX_ID; id++)
+    for (uint8_t rec = 1; rec <= KS_MAX_RECORDS; rec++)
     {
-        const ks_meta_t *m = ks_meta(id);
-        if ((m->kind == KS_KIND_NONE) || (ks_read_key(id, key) != m->len)) { continue; }
-        s_keyStyle[id] = m->flags & KS_FLAG_STYLE_MASK;
-        if (m->kind == KEYKIND_AES)     { dmr_aes_set_key(id, key); }
-        else if (m->kind == KEYKIND_EP) { dmr_aes_set_key_ep(id, key); }   /* key[0..4] */
-        else if (m->kind == KEYKIND_BP) { dmr_aes_set_key_bp(id, key); }   /* key[0..1] */
-        else if (m->kind == KEYKIND_TYT_EP)                               /* key[0..15]: mask computed here, once */
-        {
-            memcpy(s_tytKey[id], key, DMR_TYT_EP_KEY_BYTES);
-            dmr_tyt_ep_mask(s_tytKey[id], s_tytMask[id]);
-            s_tytHave |= (uint16_t)(1u << id);
-        }
+        const ks_meta_t *m = ks_meta(rec);
+        if ((m->kind == KS_KIND_NONE) || (ks_read_key(rec, key) != m->len)) { continue; }
+        dmr_keys_set(rec, m->kind, m->keyId, key);   /* unknown kinds (reserved) are refused there */
     }
     memset(key, 0, sizeof key);
-    s_txKeyId = (ks_tx_record() <= STOCK_KEY_MAX_ID) ? ks_tx_record() : 0;
+    s_txKeyId = ks_tx_record();
 }
 
 uint8_t dmrAesTxKeyId(void)
@@ -604,29 +583,43 @@ uint8_t dmrAesTxKeyId(void)
 /* Select the TX key (0 = encrypted TX off). */
 int dmrAesSetTxKeyId(uint8_t keyId)
 {
-    if (keyId > STOCK_KEY_MAX_ID) { return 0; }
+    if (keyId > KS_MAX_RECORDS) { return 0; }
     ksOpen();
     int ok = ks_set_tx_record(keyId);
     dmrAesLoadKeys();
     return ok;
 }
 
-/* Store a key of any kind in slot keyId, replacing whatever it held. The slot keeps its name and
- * key-ID style; a new slot is named after its number. */
+/* The key ID a new key in record rec goes out with: AES-256 0xF0|rec (the TYT form, for rec < 16), ARC4
+ * the plain rec, TYT EP 0xF0|(rec & 15), TYT BP none (0). */
+static uint8_t defaultKeyId(uint8_t kind, uint8_t rec)
+{
+    if (kind == KEYKIND_TYT_EP) { return dmr_tyt_ep_wire_key_id(rec); }
+    if (kind == KEYKIND_BP)     { return 0; }
+    return wireKeyIdFor(kind, rec, DMR_KEYID_STYLE_AUTO);
+}
+
+/* Store a key of any kind in record keyId, replacing whatever it held. A record that keeps its kind keeps
+ * its name and key ID; a new record is named after its number, and a new or re-kinded one gets its kind's
+ * default key ID. */
 static int storeKind(uint8_t keyId, uint8_t kind, const uint8_t *keyBytes)
 {
     ks_info_t info;
-    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 0; }
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 0; }
     ksOpen();
     if (!ks_info(keyId, &info))
     {
         memset(&info, 0, sizeof info);
-        info.name[0] = (keyId >= 10) ? '1' : (char)('0' + keyId);
-        if (keyId >= 10) { info.name[1] = (char)('0' + keyId - 10); }
+        if (keyId >= 10) { info.name[0] = (char)('0' + keyId / 10); info.name[1] = (char)('0' + keyId % 10); }
+        else             { info.name[0] = (char)('0' + keyId); }
     }
-    info.meta.kind  = kind;
-    info.meta.len   = ks_kind_key_len(kind);
-    info.meta.keyId = wireKeyIdFor(kind, keyId, info.meta.flags & KS_FLAG_STYLE_MASK);
+    if (info.meta.kind != kind)
+    {
+        info.meta.keyId = defaultKeyId(kind, keyId);
+        info.meta.flags = 0;
+    }
+    info.meta.kind = kind;
+    info.meta.len  = ks_kind_key_len(kind);
     int ok = ks_put(keyId, &info, keyBytes);
     memset(&info, 0, sizeof info);
     dmrAesLoadKeys();
@@ -645,8 +638,6 @@ int dmrAesStoreKeyTytEp(uint8_t keyId, const uint8_t *key16) { return storeKind(
 
 uint8_t dmrAesSlotAlg(uint8_t keyId)
 {
-    if ((keyId & 0xF0u) == 0xF0u) { keyId &= 0x0Fu; }
-    if ((keyId < DMR_AES_MAX_KEYS) && (s_tytHave & (1u << keyId))) { return DMR_ALG_TYT_EP; }
     return dmr_aes_slot_alg(keyId);
 }
 
@@ -664,21 +655,65 @@ int dmrAesEnsureCustomDataRegion(void)
     return SPI_Flash_write(FLASH_ADDRESS_OFFSET + 0, hdr, 12) ? 1 : 0;
 }
 
+/* The key-ID style a record was entered with (the CPS 0x8D key check reports it). The key ID itself is
+ * dmrAesKeyWireId(). */
 uint8_t dmrAesKeyStyle(uint8_t keyId)
 {
-    return (keyId < 16) ? s_keyStyle[keyId] : DMR_KEYID_STYLE_AUTO;
+    const ks_meta_t *m = ks_meta(keyId);
+    return m ? (uint8_t)(m->flags & KS_FLAG_STYLE_MASK) : (uint8_t)DMR_KEYID_STYLE_AUTO;
 }
 
-/* Change a slot's wire key-ID style (and with it the on-air key ID); the key stays. */
+uint8_t dmrAesKeyWireId(uint8_t keyId)
+{
+    return dmr_keys_wire_id(keyId);
+}
+
+/* Set the key ID a record is known by on the air (0..255); the key stays. */
+int dmrAesSetKeyWireId(uint8_t keyId, uint8_t wireId)
+{
+    ks_info_t info;
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 0; }
+    ksOpen();
+    if (!ks_info(keyId, &info)) { return 0; }
+    if (info.meta.keyId == wireId) { return 1; }   /* already stored: no flash write */
+    info.meta.keyId = wireId;
+    int ok = ks_put(keyId, &info, NULL);
+    dmrAesLoadKeys();
+    return ok;
+}
+
+/* Rename a record (up to KS_NAME_LEN characters); the key stays. */
+int dmrAesSetKeyName(uint8_t keyId, const char *name)
+{
+    ks_info_t info;
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 0; }
+    ksOpen();
+    if (!ks_info(keyId, &info)) { return 0; }
+    memset(info.name, 0, sizeof info.name);
+    for (int i = 0; (i < KS_NAME_LEN) && name[i]; i++) { info.name[i] = name[i]; }
+    return ks_put(keyId, &info, NULL);
+}
+
+/* A record's kind, key ID and name (no key material); 0 if the record is empty. */
+int dmrAesKeyInfo(uint8_t keyId, ks_info_t *out)
+{
+    ksOpen();
+    return ks_info(keyId, out);
+}
+
+/* Older style-based key-ID setting (CPS 0x8E): PLAIN = the record number, TYT = 0xF0|number, AUTO = the
+ * kind's default. Sets the key ID that style gives; the key stays. */
 int dmrAesSetKeyStyle(uint8_t keyId, uint8_t style)
 {
     ks_info_t info;
-    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID) || (style > DMR_KEYID_STYLE_TYT)) { return 0; }
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS) || (style > DMR_KEYID_STYLE_TYT)) { return 0; }
     ksOpen();
     if (!ks_info(keyId, &info)) { return 0; }
-    if ((info.meta.flags & KS_FLAG_STYLE_MASK) == style) { return 1; }   /* already stored: no flash write */
+    uint8_t want = (style == DMR_KEYID_STYLE_AUTO) ? defaultKeyId(info.meta.kind, keyId)
+                                                   : wireKeyIdFor(info.meta.kind, keyId, style);
+    if (((info.meta.flags & KS_FLAG_STYLE_MASK) == style) && (info.meta.keyId == want)) { return 1; }
     info.meta.flags = (uint8_t)((info.meta.flags & ~KS_FLAG_STYLE_MASK) | style);
-    info.meta.keyId = wireKeyIdFor(info.meta.kind, keyId, style);
+    info.meta.keyId = want;
     int ok = ks_put(keyId, &info, NULL);
     dmrAesLoadKeys();
     return ok;
@@ -686,7 +721,7 @@ int dmrAesSetKeyStyle(uint8_t keyId, uint8_t style)
 
 int dmrAesClearKey(uint8_t keyId)
 {
-    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 1; }
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 1; }
     ksOpen();
     int ok = ks_delete(keyId);
     dmrAesLoadKeys();
@@ -698,7 +733,7 @@ int dmrAesClearKey(uint8_t keyId)
 int dmrAesViewKey(uint8_t keyId, uint8_t key[DMR_AES_KEY_BYTES])
 {
     memset(key, 0, DMR_AES_KEY_BYTES);
-    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 0; }
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 0; }
     ksOpen();
     return (ks_read_key(keyId, key) > 0) ? ks_meta(keyId)->kind : KEYKIND_NONE;
 }
@@ -720,7 +755,7 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7])
 {
     uint8_t key[KS_KEY_MAX];
     memset(out, 0, 7);
-    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return; }
+    if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return; }
     /* what the key store holds (this is what survives a reboot) */
     ksOpen();
     int len = ks_read_key(keyId, key);
@@ -731,43 +766,13 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7])
     }
     memset(key, 0, sizeof key);
     /* what the radio would use right now (RAM) */
-    const uint8_t *p = dmr_aes_key_ptr(keyId);
-    if (p) { out[3] = KEYKIND_AES; }
-    else if ((p = dmr_aes_key_ptr_ep(keyId)) != NULL) { out[3] = KEYKIND_EP; }
-    if (p)
+    uint8_t kind = dmr_keys_kind(keyId);
+    if (kind != DMR_KEY_NONE)
     {
-        uint16_t c = keyCheck16(p, (out[3] == KEYKIND_EP) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
-        out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
-    }
-    else if (s_tytHave & (1u << keyId))
-    {
-        uint16_t c = keyCheck16(s_tytKey[keyId], DMR_TYT_EP_KEY_BYTES);
-        out[3] = KEYKIND_TYT_EP; out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
-    }
-    else
-    {
-        int32_t bp = dmr_aes_bp_key(keyId);
-        if (bp >= 0)
-        {
-            uint8_t k2[2] = { (uint8_t)(bp >> 8), (uint8_t)bp };
-            uint16_t c = keyCheck16(k2, TYT_BP_KEY_BYTES);
-            out[3] = KEYKIND_BP; out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
-            memset(k2, 0, sizeof k2);
-        }
+        uint16_t c = keyCheck16(dmr_keys_key(keyId), ks_kind_key_len(kind));
+        out[3] = kind; out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
     }
     out[6] = dmrAesKeyStyle(keyId);
-}
-
-/* Bitmask of slots holding a key (bit k set => slot k), for the menu. Never returns key material. */
-uint16_t dmrAesGetKeyMask(void)
-{
-    uint16_t mask = 0;
-    ksOpen();
-    for (uint8_t id = STOCK_KEY_MIN_ID; id <= STOCK_KEY_MAX_ID; id++)
-    {
-        if (ks_meta(id)->kind != KS_KIND_NONE) { mask |= (uint16_t)(1u << id); }
-    }
-    return mask;
 }
 
 /* ---- RX --------------------------------------------------------------------
@@ -814,7 +819,7 @@ void dmrAesRxPI(const uint8_t *pi, int len)
             {
                 s_rxBp = 0;            /* a real PI header: this stream is AES/EP, not BP */
                 s_rxInitMi = p.mi;
-                s_rxKeyId = p.key_id;  /* remember for late-entry bootstrap of a later rapid call */
+                s_rxKeyId = s_rx.rec;  /* remember for late-entry bootstrap of a later rapid call */
                 s_rxPiSeeded = 1;      /* chip PI-LC seed: a normal call -> pure self-advance, stable */
                 s_rxIvReady = 0;     /* generate IV from the seeded MI on the next burst */
                 s_rxLastSeq = -1;
@@ -969,10 +974,11 @@ void dmrAesRxBurst(int seq)
                  * the key the current channel is configured with FIRST (issue #11: a channel
                  * on key 2 late-entered with key 1, the lowest slot, and stayed noise), then
                  * the key of the last PI-seeded call, then any loaded key. */
-                if ((hint != 0) && (hint < DMR_AES_MAX_KEYS)) { p.key_id = hint; p.alg_id = dmr_aes_slot_alg(hint); act = (p.alg_id != 0) && (dmr_aes_rx_init(&s_rx, &p) == 0); }
-                if (!act) { p.key_id = s_rxKeyId; p.alg_id = dmr_aes_slot_alg(s_rxKeyId); act = (p.alg_id != 0) && (dmr_aes_rx_init(&s_rx, &p) == 0); }   /* sets s_rx.mi = leMi + loads key */
-                if (!act) { int fk = dmr_aes_first_keyid(); if (fk >= 0) { p.key_id = (uint8_t)fk; p.alg_id = dmr_aes_slot_alg((uint8_t)fk); act = (p.alg_id != 0) && (dmr_aes_rx_init(&s_rx, &p) == 0); } }
-                if (act) { s_rxActive = 1; s_rxInitMi = leMi; s_rxKeyId = s_rx.key_id; s_rxPiSeeded = 0; }
+                (void)p;
+                if (hint != 0) { act = (dmr_aes_rx_init_rec(&s_rx, hint, leMi) == 0); }   /* sets s_rx.mi = leMi + loads key */
+                if (!act && (s_rxKeyId != 0)) { act = (dmr_aes_rx_init_rec(&s_rx, s_rxKeyId, leMi) == 0); }
+                if (!act) { int fk = dmr_aes_first_keyid(); if (fk > 0) { act = (dmr_aes_rx_init_rec(&s_rx, (uint8_t)fk, leMi) == 0); } }
+                if (act) { s_rxActive = 1; s_rxInitMi = leMi; s_rxKeyId = s_rx.rec; s_rxPiSeeded = 0; }
             }
             if (!act) { s_rx.mi = mi; }   /* rx_init already set s_rx.mi = leMi when act; else keep predicting */
             /* IV/keystream for the entering superframe (used once active). While idle, predict the MI
@@ -981,7 +987,7 @@ void dmrAesRxBurst(int seq)
             {
                 uint8_t predAlg = DMR_ALG_AES256;
                 if (act) { predAlg = s_rx.alg_id; }
-                else if ((hint != 0) && (hint < DMR_AES_MAX_KEYS) && (dmr_aes_slot_alg(hint) == DMR_EP_ALG_ID)) { predAlg = DMR_EP_ALG_ID; }
+                else if (dmr_aes_slot_alg(hint) == DMR_EP_ALG_ID) { predAlg = DMR_EP_ALG_ID; }
                 rxGenIv(predAlg, act);
             }
             s_rxPredReal = s_rxPredReal || leok;   /* when leok, s_rx.mi == leMi */
@@ -1044,10 +1050,10 @@ void dmrAesRxCodecFrame(uint16_t *b49, int idxInBurst)
      * on such a channel comes out garbled, as on a stock radio with Privacy on. */
     if (!s_rxActive && !(s_rxLcSeen && s_rxLcPrivacy))
     {
-        uint8_t hint = dmrAesRxKeyHint();
-        if ((hint != 0) && (hint < DMR_AES_MAX_KEYS) && (s_tytHave & (1u << hint)))
+        const uint8_t *mask = dmr_keys_tyt_mask(dmrAesRxKeyHint());
+        if (mask != NULL)
         {
-            dmr_tyt_ep_voice_frame(s_tytMask[hint], b49, 1);
+            dmr_tyt_ep_voice_frame(mask, b49, 1);
             return;
         }
     }
@@ -1118,23 +1124,22 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
      * previous encrypted call can be aborted without DMR_STATE_TX_END_1 (interrupt timeout,
      * mode change, slot reset), and a stale s_txActive would otherwise make the next clear
      * call go out with the encryption LC flags, PI headers and an encrypted codec stream.
-     * keyId 0 is the "off" sentinel everywhere, never a key slot, even if slot 0 holds a key. */
-    /* The slot decides the algorithm: an AES key slot sends DMRA AES-256, an Enhanced Privacy key
-     * slot sends Motorola EP (RC4). An empty slot yields alg 0 -> clear TX, as before. */
-    uint8_t alg = (keyId != 0) ? dmr_aes_slot_alg(keyId) : 0;
-    /* A TYT Basic Privacy slot sends BP: no PI header, MI or late entry, so s_txActive stays 0. */
-    int32_t bp = (alg == DMR_TYT_BP_ALG_ID) ? dmr_aes_bp_key(keyId) : -1;
+     * keyId is a key RECORD (1..DMR_KEY_RECORDS); 0 is the "off" sentinel everywhere.
+     * The record's kind decides the algorithm, and its key ID is what goes on the air:
+     *   AES-256 / ARC4: DMRA PI header, Privacy bit, late-entry MI, burst-F single block;
+     *   TYT BP: the raw codewords are scrambled, nothing else;
+     *   TYT EP: the 49-bit voice is scrambled and the burst-F single block names the key, nothing else
+     *           (no PI header, no Privacy bit, no late-entry MI), as on a stock TYT EP call.
+     * An empty record -> clear TX. */
+    uint8_t kind = dmr_keys_kind(keyId);
+    int32_t bp = (kind == DMR_KEY_TYT_BP) ? dmr_aes_bp_key(keyId) : -1;
     s_txBp = (bp >= 0);
     s_txBpGamma = s_txBp ? tyt_bp_gamma((uint16_t)bp) : 0;
     s_txBpCnt = 0;
-    if (s_txBp) { alg = 0; }
-    s_txActive = (alg != 0) && (dmr_aes_tx_init(&s_tx, alg, keyId, miSeed) == 0); /* sets s_tx.mi = miSeed */
-    /* A TYT EP slot is not an AES/EP slot (dmr_aes_slot_alg() is 0 for it), so s_txActive stays 0 and none
-     * of the AES signalling goes out (PI header, Privacy bit, late-entry MI), as on a stock TYT EP call; only
-     * the voice is scrambled and the burst-F single block names the key. */
-    s_tytTxActive = (keyId != 0) && (keyId < DMR_AES_MAX_KEYS) && ((s_tytHave & (1u << keyId)) != 0);
+    s_txActive = ((kind == DMR_KEY_AES256) || (kind == DMR_KEY_ARC4)) &&
+                 (dmr_aes_tx_init(&s_tx, dmr_aes_slot_alg(keyId), keyId, miSeed) == 0);   /* sets s_tx.mi = miSeed */
+    s_tytTxActive = (kind == DMR_KEY_TYT_EP);
     s_tytTxSlot = s_tytTxActive ? keyId : 0;
-    s_txStyle = dmrAesKeyStyle(keyId);   /* RAM copy: this runs in the ISR */
     memset(s_txEpKs, 0, sizeof s_txEpKs);
     s_txOff = 0;
     s_txPiMi = miSeed;     /* the call's CONSTANT initial MI: advertised for late entry, advanced by RX */
@@ -1145,7 +1150,7 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
 int dmrAesTxBuildPI(uint8_t *piOut7)   /* build PI header LC to emit at call start / late entry */
 {
     if (!s_txActive) { return 0; }
-    dmr_pi_build_style(s_tx.alg_id, s_tx.key_id, s_txPiMi, s_txStyle, piOut7);   /* AUTO: AES 0xF0|id, EP plain */
+    dmr_pi_build_style(s_tx.alg_id, s_tx.key_id, s_txPiMi, DMR_KEYID_STYLE_PLAIN, piOut7);   /* the record's own key ID */
     return 7;
 }
 /* Encrypt one encoded voice frame's 49 AMBE params in place, during codecEncodeBlock
@@ -1159,7 +1164,7 @@ void dmrAesTxCodecFrame(uint16_t *b49)
     if (s_tytTxActive)
     {
 #ifndef TYT_EP_TX_CLEAR
-        dmr_tyt_ep_voice_frame(s_tytMask[s_tytTxSlot], b49, 0);   /* TX scrambles every frame */
+        dmr_tyt_ep_voice_frame(dmr_keys_tyt_mask(s_tytTxSlot), b49, 0);   /* TX scrambles every frame */
 #endif
         return;                                                    /* (TYT_EP_TX_CLEAR: experiment, voice stays clear) */
     }
@@ -1286,13 +1291,13 @@ int dmrAesTxEmbSb(uint8_t out4[4])
         /* Build-time experiment (make TYT_EP_TX_SB=0x4AF): send this exact 11-bit value, [key:8][alg:3]. */
         dmr_emb_sb_build((uint8_t)(((TYT_EP_TX_SB) >> 3) & 0xFF), (uint8_t)((TYT_EP_TX_SB) & 0x07), out4);
 #else
-        dmr_emb_sb_build(dmr_tyt_ep_wire_key_id(s_tytTxSlot), DMR_TYT_EP_SB_ALG, out4);
+        dmr_emb_sb_build(dmr_keys_wire_id(s_tytTxSlot), DMR_TYT_EP_SB_ALG, out4);
 #endif
         return 1;
     }
     if (!s_txActive) { return 0; }
-    /* Alg field = low 3 bits of the alg id (AES-256 0x25 -> 5, EP 0x21 -> 1); EP carries the plain key id. */
-    uint8_t wireKeyId = dmr_wire_key_id(s_tx.alg_id, s_tx.key_id, s_txStyle);   /* same rule as the PI header */
-    dmr_emb_sb_build(wireKeyId, (uint8_t)(s_tx.alg_id & 0x07), out4);
+    /* Alg field = low 3 bits of the alg id (AES-256 0x25 -> 5, EP 0x21 -> 1); the key ID is the record's, as in
+     * the PI header. */
+    dmr_emb_sb_build(s_tx.key_id, (uint8_t)(s_tx.alg_id & 0x07), out4);
     return 1;
 }

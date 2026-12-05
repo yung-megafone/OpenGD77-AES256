@@ -3,22 +3,25 @@
 #ifndef DMR_AES_HOOK_H
 #define DMR_AES_HOOK_H
 #include <stdint.h>
+#include "crypto/keystore.h"
+/* Keys are numbered by key RECORD, 1..KS_MAX_RECORDS (64); 0 means "none" (clear) everywhere. A record holds
+ * one key of one kind and the key ID it is known by on the air (editable, 0..255). The keyId parameters
+ * below are record numbers. */
 void dmrAesInit(void);   /* zero AES state at boot (.ccmram is not startup-initialized) */
 void dmrAesSetKeyRam(uint8_t keyId, const uint8_t *key32); /* RAM-only key load (bench) */
 void dmrAesLoadKeys(void);
 int  dmrAesStoreKey(uint8_t keyId, const uint8_t *key32);
-/* Motorola/DMRA Enhanced Privacy (RC4) keys: 5 bytes, same slot numbering as the AES keys and
- * the same flash table (the entry's type field says which kind a slot holds). See dmr_ep.h. */
+/* Motorola/DMRA Enhanced Privacy (RC4) keys: 5 bytes. See dmr_ep.h. */
 void dmrAesSetKeyRamEp(uint8_t keyId, const uint8_t *key5); /* RAM-only key load (bench) */
 int  dmrAesStoreKeyEp(uint8_t keyId, const uint8_t *key5);  /* persistent; UI/main-loop context only */
 /* TYT Basic Privacy keys: 2 bytes, high byte first (the 4 hex digits as typed). See tyt_bp.h. */
 void dmrAesSetKeyRamBp(uint8_t keyId, const uint8_t *key2); /* RAM-only key load (bench) */
 int  dmrAesStoreKeyBp(uint8_t keyId, const uint8_t *key2);  /* persistent; UI/main-loop context only */
-/* TYT "Enhanced Privacy" (TYT EP, the stock TYT firmware's own mode, see dmr_tyt_ep.h): 16 bytes, same slots
- * and flash table. Not Motorola EP above. Persistent; UI/main-loop context only (computes the slot's mask). */
+/* TYT "Enhanced Privacy" (TYT EP, the stock TYT firmware's own mode, see dmr_tyt_ep.h): 16 bytes. Not
+ * Motorola EP above. Persistent; UI/main-loop context only (computes the record's mask). */
 int  dmrAesStoreKeyTytEp(uint8_t keyId, const uint8_t *key16);
-/* A slot's algorithm, any kind: DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_ALG_TYT_EP (0xE1, internal),
- * DMR_TYT_BP_ALG_ID (0x0B, internal), or 0 if empty. Use this (not dmr_aes_slot_alg, which does not know TYT EP) wherever a slot's kind is shown. */
+/* A record's algorithm: DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_ALG_TYT_EP (0xE1, internal),
+ * DMR_TYT_BP_ALG_ID (0x0B, internal), or 0 if empty. */
 uint8_t dmrAesSlotAlg(uint8_t keyId);
 /* TX key selection: 0 = encrypted TX disabled, otherwise the keyId to transmit with. */
 uint8_t dmrAesTxKeyId(void);
@@ -40,16 +43,22 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
 #define DMR_KEY_VIEW 1
 #endif
 #if DMR_KEY_VIEW
-/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5, a TYT EP key the first 16,
+/* Reads record keyId from the key store into key[] (32 bytes; an EP key uses the first 5, a TYT EP key the first 16,
  * a TYT BP key the first 2). Returns 0 = empty, 1 = AES-256, 2 = EP, 3 = TYT EP, 4 = TYT BP. The caller must
  * wipe key[] after use. */
 int dmrAesViewKey(uint8_t keyId, uint8_t key[32]);
 #endif
-/* Per-key wire key-ID style (DMR_KEYID_STYLE_*, see crypto/dmr_aes.h). Stored in the AESK block, so it
- * survives a key change; clearing a key resets it to AUTO. Set* writes flash: thread context only. */
+/* A record's on-air key ID (PI header, burst-F single block), and setting it; the key stays. A new key
+ * gets its kind's default: AES-256 0xF0|record (record < 16), ARC4 the record number, TYT EP 0xF0|(record & 15).
+ * Set* writes flash: thread context only. */
+uint8_t dmrAesKeyWireId(uint8_t keyId);
+int     dmrAesSetKeyWireId(uint8_t keyId, uint8_t wireId);   /* 1 = stored */
+int     dmrAesSetKeyName(uint8_t keyId, const char *name);   /* up to KS_NAME_LEN characters */
+int     dmrAesKeyInfo(uint8_t keyId, ks_info_t *out);        /* kind, key ID, name; 0 if empty */
+/* Older style-based setting (CPS 0x8E, DMR_KEYID_STYLE_*): PLAIN = the record number, TYT = 0xF0|number,
+ * AUTO = the kind's default. dmrAesKeyStyle() is the style last set this way (the 0x8D key check reports it). */
 uint8_t dmrAesKeyStyle(uint8_t keyId);
 int     dmrAesSetKeyStyle(uint8_t keyId, uint8_t style);   /* 1 = stored */
-uint16_t dmrAesGetKeyMask(void);             /* bit k set => keyId k (1..15) has a stored key */
 /* RX. Decryption is applied in the codec at the 49-bit decoded-AMBE layer
  * (dmrAesRxCodecFrame), NOT on the 27 raw FEC octets. The HR-C6000 ISR calls
  * dmrAesRxBurst(seq) per voice burst to advance the superframe/keystream offset;

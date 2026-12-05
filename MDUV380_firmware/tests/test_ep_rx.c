@@ -234,7 +234,8 @@ static void testSlotTypeSeparation(void)
     dmrAesRxEnd();
 
     CHECK(dmr_aes_slot_alg(1) == 0x25 && dmr_aes_slot_alg(EPSLOT) == DMR_EP_ALG_ID &&
-          dmr_aes_slot_alg(2) == 0 && dmr_aes_slot_alg((uint8_t)(0xF0 | EPSLOT)) == DMR_EP_ALG_ID, "slot alg query");
+          dmr_aes_slot_alg(2) == 0 && dmr_aes_slot_alg((uint8_t)(0xF0 | EPSLOT)) == 0 &&
+          dmr_keys_find(DMR_EP_ALG_ID, (uint8_t)(0xF0 | EPSLOT)) == EPSLOT, "slot alg query (records; wire IDs via find)");
 }
 
 static void testClearCallNeverEngages(void)

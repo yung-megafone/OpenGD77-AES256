@@ -97,15 +97,15 @@ int main(void)
     uint8_t aes[32]; for (int i = 0; i < 32; i++) aes[i] = (uint8_t)(0x40 + i);
     CHECK(dmrAesStoreKeyTytEp(4, key01) == 1, "store TYT EP key in slot 4");
     CHECK(dmrAesStoreKey(5, aes) == 1, "store AES key in slot 5");
-    CHECK(dmrAesStoreKeyTytEp(16, key01) == 0 && dmrAesStoreKeyTytEp(0, key01) == 0, "bad slot refused");
-    CHECK(dmrAesSlotAlg(4) == DMR_ALG_TYT_EP && dmr_aes_slot_alg(4) == 0, "slot 4: TYT EP, invisible to the AES store");
-    CHECK(dmrAesSlotAlg(5) == DMR_ALG_AES256 && dmrAesSlotAlg(6) == 0 && dmrAesSlotAlg(0xF4) == DMR_ALG_TYT_EP, "slot algorithms");
+    CHECK(dmrAesStoreKeyTytEp(65, key01) == 0 && dmrAesStoreKeyTytEp(0, key01) == 0, "bad slot refused");
+    CHECK(dmrAesSlotAlg(4) == DMR_ALG_TYT_EP && dmr_keys_find(DMR_ALG_AES256, 0xF4) == 0, "record 4: TYT EP, never found for an AES call");
+    CHECK(dmrAesSlotAlg(5) == DMR_ALG_AES256 && dmrAesSlotAlg(6) == 0 && dmr_keys_wire_id(4) == 0xF4, "record algorithms, TYT EP sends 0xF4");
     uint8_t chk[7]; dmrAesKeyCheck(4, chk);
     unsigned c16 = ref16(key01, 16);
     CHECK(chk[0] == 3 && chk[3] == 3, "key check reports kind 3 in flash and RAM");
     CHECK((unsigned)((chk[1] << 8) | chk[2]) == c16 && (unsigned)((chk[4] << 8) | chk[5]) == c16, "key check = CRC-32 of the 16 key bytes");
     { uint8_t v[32]; CHECK(dmrAesViewKey(4, v) == 3 && memcmp(v, key01, 16) == 0, "view key: kind 3, the key"); }
-    CHECK(dmrAesGetKeyMask() == ((1u << 4) | (1u << 5)), "key mask");
+    CHECK(dmr_keys_kind(4) == DMR_KEY_TYT_EP && dmr_keys_kind(5) == DMR_KEY_AES256 && dmr_keys_kind(6) == DMR_KEY_NONE, "record kinds");
     dmrAesInit(); dmrAesLoadKeys();                    /* survives a reboot: reloaded from flash */
     CHECK(dmrAesSlotAlg(4) == DMR_ALG_TYT_EP, "reloaded after reboot");
 

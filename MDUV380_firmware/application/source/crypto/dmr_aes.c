@@ -7,6 +7,7 @@
  */
 #include "crypto/dmr_aes.h"
 #include "crypto/dmr_ep.h"
+#include "crypto/dmr_tyt_ep.h"
 #include <string.h>
 
 /* ===== AES-256 (encrypt only) =========================================== */
@@ -116,45 +117,99 @@ void dmr_lfsr128d(uint32_t mi, uint8_t iv_out[16], uint32_t *next_mi_out) {
                        ((uint32_t)iv_out[6]<<8) |((uint32_t)iv_out[7]<<0);
 }
 
-/* ===== key store ======================================================== */
-static uint8_t  s_keys[DMR_AES_MAX_KEYS][DMR_AES_KEY_BYTES] DMR_AES_CCM;
-static uint8_t  s_have[DMR_AES_MAX_KEYS] DMR_AES_CCM;
-/* Enhanced Privacy (RC4, 40-bit) keys: parallel store, same slot numbering. */
-static uint8_t  s_epKeys[DMR_AES_MAX_KEYS][DMR_EP_KEY_BYTES] DMR_AES_CCM;
-static uint8_t  s_haveEp[DMR_AES_MAX_KEYS] DMR_AES_CCM;
-/* TYT Basic Privacy (16-bit) keys: a third parallel store, same slot numbering. */
-static uint16_t s_bpKeys[DMR_AES_MAX_KEYS] DMR_AES_CCM;
-static uint8_t  s_haveBp[DMR_AES_MAX_KEYS] DMR_AES_CCM;
+/* ===== key table ======================================================== */
+/* One RAM table of key records 1..DMR_KEY_RECORDS (record 0 is "none"), loaded from the key store at
+ * boot and after every edit. Each record: its kind, the key ID it is known by on the air, and the key.
+ * A TYT EP record also carries its 49-bit voice mask, computed once at load, after its 16 key bytes. */
+static uint8_t  s_kind[DMR_AES_MAX_KEYS] DMR_AES_CCM;
+static uint8_t  s_wire[DMR_AES_MAX_KEYS] DMR_AES_CCM;
+static uint8_t  s_key[DMR_AES_MAX_KEYS][DMR_AES_KEY_BYTES] DMR_AES_CCM;
 
-int dmr_aes_set_key(uint8_t slot, const uint8_t key[DMR_AES_KEY_BYTES]) {
-    if (slot >= DMR_AES_MAX_KEYS) return -1;
-    memcpy(s_keys[slot], key, DMR_AES_KEY_BYTES); s_have[slot]=1; return 0;
+static int recOk(uint8_t rec) { return (rec >= 1) && (rec < DMR_AES_MAX_KEYS); }
+
+static uint8_t kindLen(uint8_t kind)
+{
+    switch (kind)
+    {
+        case DMR_KEY_AES256: return DMR_AES_KEY_BYTES;
+        case DMR_KEY_ARC4:   return DMR_EP_KEY_BYTES;
+        case DMR_KEY_TYT_EP: return DMR_TYT_EP_KEY_BYTES;
+        case DMR_KEY_TYT_BP: return 2;
+        default:             return 0;
+    }
 }
-int dmr_aes_set_key_ep(uint8_t slot, const uint8_t key5[DMR_EP_KEY_BYTES]) {
-    if (slot >= DMR_AES_MAX_KEYS) return -1;
-    memcpy(s_epKeys[slot], key5, DMR_EP_KEY_BYTES); s_haveEp[slot]=1; return 0;
+
+int dmr_keys_set(uint8_t rec, uint8_t kind, uint8_t wire_id, const uint8_t *key) {
+    uint8_t len = kindLen(kind);
+    if (!recOk(rec) || len == 0) return -1;
+    memset(s_key[rec], 0, DMR_AES_KEY_BYTES);
+    memcpy(s_key[rec], key, len);
+    if (kind == DMR_KEY_TYT_EP) dmr_tyt_ep_mask(s_key[rec], s_key[rec] + DMR_TYT_EP_KEY_BYTES);
+    s_kind[rec] = kind; s_wire[rec] = wire_id;
+    return 0;
 }
-int dmr_aes_set_key_bp(uint8_t slot, const uint8_t key2[2]) {
-    if (slot >= DMR_AES_MAX_KEYS) return -1;
-    s_bpKeys[slot] = (uint16_t)((key2[0] << 8) | key2[1]); s_haveBp[slot]=1; return 0;
+void dmr_keys_set_wire_id(uint8_t rec, uint8_t wire_id) { if (recOk(rec)) s_wire[rec] = wire_id; }
+uint8_t dmr_keys_kind(uint8_t rec)    { return recOk(rec) ? s_kind[rec] : DMR_KEY_NONE; }
+uint8_t dmr_keys_wire_id(uint8_t rec) { return recOk(rec) ? s_wire[rec] : 0; }
+const uint8_t *dmr_keys_key(uint8_t rec) { return (recOk(rec) && s_kind[rec] != DMR_KEY_NONE) ? s_key[rec] : 0; }
+const uint8_t *dmr_keys_tyt_mask(uint8_t rec) {
+    return (recOk(rec) && s_kind[rec] == DMR_KEY_TYT_EP) ? s_key[rec] + DMR_TYT_EP_KEY_BYTES : 0;
 }
-int32_t dmr_aes_bp_key(uint8_t key_id) {
-    if ((key_id & 0xF0u) == 0xF0u) key_id &= 0x0Fu;
-    if (key_id >= DMR_AES_MAX_KEYS || !s_haveBp[key_id]) return -1;
-    return s_bpKeys[key_id];
+
+static uint8_t kindForAlg(uint8_t alg_id)
+{
+    if (alg_id == DMR_ALG_AES256) return DMR_KEY_AES256;
+    if (alg_id == DMR_EP_ALG_ID)  return DMR_KEY_ARC4;
+    return DMR_KEY_NONE;
+}
+
+/* The record a received (algorithm, key ID) names. An exact key-ID match wins; failing that, the TYT form
+ * 0xF0|n and the plain n are taken as the same key (stock TYT radios send one, most others the other), so
+ * a key stored with either form still decrypts a call sent with the other. */
+uint8_t dmr_keys_find(uint8_t alg_id, uint8_t wire_id) {
+    uint8_t kind = kindForAlg(alg_id), rec;
+    if (kind == DMR_KEY_NONE) return 0;
+    for (rec = 1; rec < DMR_AES_MAX_KEYS; rec++) { if (s_kind[rec] == kind && s_wire[rec] == wire_id) return rec; }
+    for (rec = 1; rec < DMR_AES_MAX_KEYS; rec++)
+    {
+        uint8_t w = s_wire[rec];
+        if (s_kind[rec] != kind) continue;
+        if ((wire_id & 0xF0u) == 0xF0u && w == (wire_id & 0x0Fu)) return rec;
+        if (wire_id < 16 && w == (uint8_t)(0xF0u | wire_id)) return rec;
+    }
+    return 0;
+}
+
+/* Bench/test loaders, one per kind. The key ID is the record's default: AES-256 0xF0|rec (rec < 16), ARC4
+ * the plain rec, TYT EP 0xF0|(rec & 15), TYT BP none. */
+int dmr_aes_set_key(uint8_t rec, const uint8_t key[DMR_AES_KEY_BYTES]) {
+    return dmr_keys_set(rec, DMR_KEY_AES256, (rec < 16) ? (uint8_t)(0xF0u | rec) : rec, key);
+}
+int dmr_aes_set_key_ep(uint8_t rec, const uint8_t key5[DMR_EP_KEY_BYTES]) {
+    return dmr_keys_set(rec, DMR_KEY_ARC4, rec, key5);
+}
+int dmr_aes_set_key_bp(uint8_t rec, const uint8_t key2[2]) {
+    return dmr_keys_set(rec, DMR_KEY_TYT_BP, 0, key2);
+}
+int dmr_aes_set_key_tyt(uint8_t rec, const uint8_t key16[DMR_TYT_EP_KEY_BYTES]) {
+    return dmr_keys_set(rec, DMR_KEY_TYT_EP, (uint8_t)(0xF0u | (rec & 0x0Fu)), key16);
+}
+int32_t dmr_aes_bp_key(uint8_t rec) {
+    if (!recOk(rec) || s_kind[rec] != DMR_KEY_TYT_BP) return -1;
+    return (int32_t)((s_key[rec][0] << 8) | s_key[rec][1]);
 }
 void dmr_aes_clear_keys(void) {
-    memset(s_keys,0,sizeof s_keys); memset(s_have,0,sizeof s_have);
-    memset(s_epKeys,0,sizeof s_epKeys); memset(s_haveEp,0,sizeof s_haveEp);
-    memset(s_bpKeys,0,sizeof s_bpKeys); memset(s_haveBp,0,sizeof s_haveBp);
+    memset(s_kind,0,sizeof s_kind); memset(s_wire,0,sizeof s_wire); memset(s_key,0,sizeof s_key);
 }
-uint8_t dmr_aes_slot_alg(uint8_t key_id) {
-    if ((key_id & 0xF0u) == 0xF0u) key_id &= 0x0Fu;
-    if (key_id >= DMR_AES_MAX_KEYS) return 0;
-    if (s_have[key_id])   return DMR_ALG_AES256;
-    if (s_haveEp[key_id]) return DMR_EP_ALG_ID;
-    if (s_haveBp[key_id]) return DMR_TYT_BP_ALG_ID;
-    return 0;
+uint8_t dmr_aes_slot_alg(uint8_t rec) {
+    switch (dmr_keys_kind(rec))
+    {
+        case DMR_KEY_AES256: return DMR_ALG_AES256;
+        case DMR_KEY_ARC4:   return DMR_EP_ALG_ID;
+        case DMR_KEY_TYT_EP: return DMR_ALG_TYT_EP;
+        case DMR_KEY_TYT_BP: return DMR_TYT_BP_ALG_ID;
+        default:             return 0;
+    }
 }
 
 /* ===== PI header ======================================================== */
@@ -189,31 +244,28 @@ void dmr_pi_build(uint8_t alg_id, uint8_t key_id, uint32_t mi, uint8_t *o) {
 }
 
 /* ===== stream lifecycle ================================================= */
-static int ctx_load_key(dmr_aes_ctx_t *c, uint8_t key_id) {
-    if ((key_id & 0xF0u) == 0xF0u)
-        key_id &= 0x0Fu;
-    if (c->alg_id == DMR_EP_ALG_ID) {
-        /* Enhanced Privacy: the key is the slot's 5-byte RC4 key, in c->key[0..4] (rest zero).
-         * A slot that holds an AES key does not match an EP call (and vice versa below). */
-        if (key_id < DMR_AES_MAX_KEYS && s_haveEp[key_id]) {
-            memcpy(c->key, s_epKeys[key_id], DMR_EP_KEY_BYTES); c->have_key=1; c->key_id=key_id; return 0;
-        }
-        c->have_key=0; return -1;
-    }
-    if (key_id < DMR_AES_MAX_KEYS && s_have[key_id]) {
-        memcpy(c->key, s_keys[key_id], DMR_AES_KEY_BYTES); c->have_key=1; c->key_id=key_id; return 0;
+static int ctx_load_key(dmr_aes_ctx_t *c, uint8_t rec) {
+    /* The record must hold a key of the call's algorithm: AES-256 for 0x25, ARC4 (5 bytes in c->key[0..4],
+     * rest zero) for Enhanced Privacy. */
+    if (kindForAlg(c->alg_id) != DMR_KEY_NONE && dmr_keys_kind(rec) == kindForAlg(c->alg_id)) {
+        memcpy(c->key, s_key[rec], DMR_AES_KEY_BYTES); c->have_key=1; c->rec=rec; c->key_id=s_wire[rec]; return 0;
     }
     c->have_key=0; return -1;
 }
 int dmr_aes_rx_init(dmr_aes_ctx_t *c, const dmr_pi_t *pi) {
     memset(c,0,sizeof *c);
-    c->alg_id=pi->alg_id; c->mi=pi->mi;
-    return ctx_load_key(c, pi->key_id);
+    c->alg_id=pi->alg_id; c->mi=pi->mi; c->key_id=pi->key_id;
+    return ctx_load_key(c, dmr_keys_find(pi->alg_id, pi->key_id));
 }
-int dmr_aes_tx_init(dmr_aes_ctx_t *c, uint8_t alg_id, uint8_t key_id, uint32_t mi_seed) {
+int dmr_aes_rx_init_rec(dmr_aes_ctx_t *c, uint8_t rec, uint32_t mi) {
+    memset(c,0,sizeof *c);
+    c->alg_id=dmr_aes_slot_alg(rec); c->mi=mi;
+    return ctx_load_key(c, rec);
+}
+int dmr_aes_tx_init(dmr_aes_ctx_t *c, uint8_t alg_id, uint8_t rec, uint32_t mi_seed) {
     memset(c,0,sizeof *c);
     c->alg_id=alg_id; c->mi=mi_seed;
-    return ctx_load_key(c, key_id);
+    return ctx_load_key(c, rec);
 }
 
 /* Per-superframe: regenerate IV from current MI, advance MI. Returns MI to advertise next. */
@@ -493,8 +545,9 @@ int dmr_le_mi_decode(const uint8_t frag[7][3], uint32_t *mi_out) {
 /* Lowest key slot that holds a loaded key, or -1 if none. Used as a fallback keyId
  * when bootstrapping a rapid call from the late-entry MI (which carries no key id). */
 int dmr_aes_first_keyid(void) {
-    int i;
-    for (i = 0; i < DMR_AES_MAX_KEYS; i++) { if (s_have[i] || s_haveEp[i]) { return i; } }
+    for (uint8_t rec = 1; rec < DMR_AES_MAX_KEYS; rec++) {
+        if (s_kind[rec] == DMR_KEY_AES256 || s_kind[rec] == DMR_KEY_ARC4) return rec;
+    }
     return -1;
 }
 
@@ -595,18 +648,9 @@ int dmr_sms_rx_decrypt(uint8_t *pdu, int pdu_len, const uint8_t key[32],
 }
 
 /* On-device SMS decrypt test: decrypt ct with stored key slot, return text length. */
-int dmr_aes_sms_decrypt(uint8_t key_id, uint8_t *pdu, int pdu_len, char *out, int out_max) {
-    if (key_id >= DMR_AES_MAX_KEYS || !s_have[key_id]) return -1;
-    return dmr_sms_rx_decrypt(pdu, pdu_len, s_keys[key_id], out, out_max);
+int dmr_aes_sms_decrypt(uint8_t rec, uint8_t *pdu, int pdu_len, char *out, int out_max) {
+    const uint8_t *k = dmr_aes_key_ptr(rec);
+    return k ? dmr_sms_rx_decrypt(pdu, pdu_len, k, out, out_max) : -1;
 }
-
-/* Pointer to the 32-byte key for a loaded slot, or NULL. For the SMS TX builder
- * (ECB-encrypt); keep the pointer's lifetime short and never copy key bytes off-device. */
-const uint8_t *dmr_aes_key_ptr_ep(uint8_t key_id) {
-    if (key_id >= DMR_AES_MAX_KEYS || !s_haveEp[key_id]) return 0;
-    return s_epKeys[key_id];
-}
-const uint8_t *dmr_aes_key_ptr(uint8_t key_id) {
-    if (key_id >= DMR_AES_MAX_KEYS || !s_have[key_id]) return 0;
-    return s_keys[key_id];
-}
+const uint8_t *dmr_aes_key_ptr_ep(uint8_t rec) { return (dmr_keys_kind(rec) == DMR_KEY_ARC4) ? s_key[rec] : 0; }
+const uint8_t *dmr_aes_key_ptr(uint8_t rec)    { return (dmr_keys_kind(rec) == DMR_KEY_AES256) ? s_key[rec] : 0; }

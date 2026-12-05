@@ -698,10 +698,19 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						}
 						else
 						{
-							uint8_t alg = dmrAesSlotAlg(tmpChannel.encrypt);
-							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u %s", tmpChannel.encrypt,
-									(alg == DMR_EP_ALG_ID) ? "ARC4" : ((alg == DMR_ALG_TYT_EP) ? "TYT EP" :
-									((alg == DMR_TYT_BP_ALG_ID) ? "TYT BP" : ((alg == 0) ? "empty" : "AES-256"))));
+							// The record's name when it has one, else its kind (a name says which net it is for)
+							ks_info_t info;
+							if (dmrAesKeyInfo(tmpChannel.encrypt, &info) && (info.name[0] != 0))
+							{
+								snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u %s", tmpChannel.encrypt, info.name);
+							}
+							else
+							{
+								uint8_t alg = dmrAesSlotAlg(tmpChannel.encrypt);
+								snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, "%u %s", tmpChannel.encrypt,
+										(alg == DMR_EP_ALG_ID) ? "ARC4" : ((alg == DMR_ALG_TYT_EP) ? "TYT EP" :
+										((alg == DMR_TYT_BP_ALG_ID) ? "TYT BP" : ((alg == 0) ? "empty" : "AES-256"))));
+							}
 						}
 						break;
 					case CH_DETAILS_DMR_FORCE_DMO:
@@ -1388,9 +1397,9 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_ENCRYPT:
 					if ((rootMenuIsVFO == false) && (tmpChannel.chMode == RADIO_MODE_DIGITAL) && (codeplugChannelGetFlag(&tmpChannel, CHANNEL_FLAG_OPTIONAL_DMRID) == 0))
 					{
-						int eidx = (tmpChannel.encrypt == 0) ? 0 : ((tmpChannel.encrypt == 0xFF) ? 16 : tmpChannel.encrypt);
-						if (eidx < 16) { eidx++; }
-						tmpChannel.encrypt = (eidx == 0) ? 0 : ((eidx == 16) ? 0xFF : (uint8_t)eidx);
+						int eidx = (tmpChannel.encrypt == 0) ? 0 : ((tmpChannel.encrypt > DMR_KEY_RECORDS) ? (DMR_KEY_RECORDS + 1) : tmpChannel.encrypt);
+						if (eidx < (DMR_KEY_RECORDS + 1)) { eidx++; }
+						tmpChannel.encrypt = (eidx == 0) ? 0 : ((eidx > DMR_KEY_RECORDS) ? 0xFF : (uint8_t)eidx);
 					}
 					break;
 				case CH_DETAILS_DMR_FORCE_DMO:
@@ -1649,9 +1658,9 @@ static void handleEvent(uiEvent_t *ev)
 				case CH_DETAILS_ENCRYPT:
 					if ((rootMenuIsVFO == false) && (tmpChannel.chMode == RADIO_MODE_DIGITAL) && (codeplugChannelGetFlag(&tmpChannel, CHANNEL_FLAG_OPTIONAL_DMRID) == 0))
 					{
-						int eidx = (tmpChannel.encrypt == 0) ? 0 : ((tmpChannel.encrypt == 0xFF) ? 16 : tmpChannel.encrypt);
+						int eidx = (tmpChannel.encrypt == 0) ? 0 : ((tmpChannel.encrypt > DMR_KEY_RECORDS) ? (DMR_KEY_RECORDS + 1) : tmpChannel.encrypt);
 						if (eidx > 0) { eidx--; }
-						tmpChannel.encrypt = (eidx == 0) ? 0 : ((eidx == 16) ? 0xFF : (uint8_t)eidx);
+						tmpChannel.encrypt = (eidx == 0) ? 0 : ((eidx > DMR_KEY_RECORDS) ? 0xFF : (uint8_t)eidx);
 					}
 					break;
 				case CH_DETAILS_DMR_FORCE_DMO:

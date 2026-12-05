@@ -2600,7 +2600,7 @@ static void hrc6000DataAckStart(const uint8_t *hdr12)
 // Resolve the AES TX key id for the channel being keyed up. The codeplug channel "encrypt"
 // byte (CodeplugChannel_t.encrypt) selects per-channel encryption:
 //   0      = inherit the global TX key selector (dmrAesTxKeyId(), the AESK block default)
-//   1..15  = encrypt TX on this channel with that AES key slot
+//   1..64  = encrypt TX on this channel with that key record
 //   0xFF   = force CLEAR (unencrypted) TX on this channel, overriding the global selector
 // Honoured only when the channel is NOT using the optional-DMRID feature, which repurposes
 // the encrypt byte (+ rxSignaling/artsInterval) to hold the per-channel DMR ID. If the
