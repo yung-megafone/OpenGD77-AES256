@@ -10,8 +10,9 @@ It answers the key store commands the way the firmware does (crypto/ks_cps.c, us
   0xC3 READKEY  -> C3 kind len key[32]
   0xC4 WIPE     -> C4 status
   0x8D check    -> C 0 7 kindFlash chkFlash(2) kindRam chkRam(2) style
+  'R' area 1    -> R len(2) data       SPI flash reads: the codeplug (tools/codeplug.py), 0xFF elsewhere
 
-with the check being 16 bits of CRC-32 over the key bytes. `behaviour` picks a failure to reproduce:
+with the check being 16 bits of CRC-32 over the key bytes. The radio starts with sample_codeplug() loaded. `behaviour` picks a failure to reproduce:
 
   ok          a healthy radio
   refuse      every write fails in flash (PUT status 8): nothing is stored
@@ -22,10 +23,17 @@ with the check being 16 bits of CRC-32 over the key bytes. `behaviour` picks a f
     radio = FakeRadio()
     serial_module = radio.serial_module()       # a stand-in for `import serial`, for aes_key_tool.session()
 """
+import os
+import sys
 import threading
 import time
 import types
 import zlib
+
+_TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
+if _TOOLS not in sys.path:
+    sys.path.insert(0, _TOOLS)
+import codeplug as cpl  # noqa: E402
 
 CMD = 0x43
 REC_MIN, REC_MAX = 1, 64
@@ -57,6 +65,7 @@ class FakeRadio:
             self.tx_key = 0
             self.state = 1              # KS_INIT_EMPTY
             self.commands = []          # every payload received, for tests
+            self.codeplug = sample_codeplug()   # a codeplug Image, served to 'R' reads
 
     # ---- helpers for tests -------------------------------------------------------------------------------
     def store(self, rec, kind, key, key_id=None, name=None):
@@ -74,6 +83,8 @@ class FakeRadio:
             mode = self.behaviour
             if mode == "silent":
                 return b""
+            if p[:1] == b"R" and len(p) >= 8:
+                return self._read_flash(p[1], int.from_bytes(p[2:6], "big"), int.from_bytes(p[6:8], "big"))
             if len(p) < 2 or p[0] != CMD:
                 return b"-"
             sub = p[1]
@@ -179,6 +190,17 @@ class FakeRadio:
         self.state = 1
         return bytes([0xC4, 0])
 
+    def _read_flash(self, area, addr, n):
+        """CPS 'R' area 1 (SPI flash). The firmware caps a read at its 2048-byte buffer less the header."""
+        if area != 1 or not 0 < n <= 2045:
+            return b"-"
+        data = bytearray(b"\xff" * n)
+        for start, buf in self.codeplug.spans.items():
+            lo, hi = max(addr, start), min(addr + n, start + len(buf))
+            if lo < hi:
+                data[lo - addr:hi - addr] = buf[lo - start:hi - start]
+        return b"R" + n.to_bytes(2, "big") + bytes(data)
+
     def _check(self, rec):
         r = self.records.get(rec)
         kf, cf = (r.kind, zlib.crc32(r.key) & 0xFFFF) if r and r.kind else (0, 0)
@@ -231,3 +253,37 @@ class FakeRadio:
         mod.SerialException = OSError
         mod.tools = tools
         return mod
+
+
+def sample_codeplug():
+    """A small, realistic codeplug for the simulated radio: FM and DMR channels across two banks, zones,
+    contacts and TG lists."""
+    img = cpl.Image.new()
+    img.put_identity("N0CALL", 3141592)
+    img.write(cpl.ADDR_BOOT_LINE1, cpl.text_encode("OpenTYT", 16))
+    img.write(cpl.ADDR_BOOT_LINE2, cpl.text_encode("Simulated", 16))
+    contacts = [("Local 9", 9, 0), ("Worldwide", 91, 0), ("North America", 93, 0), ("TAC 310", 310, 0),
+                ("Parrot", 9990, 1), ("All Call", 16777215, 2)]
+    for i, (name, tg, ct) in enumerate(contacts, 1):
+        img.put_contact(cpl.Contact(i, name, tg, ct))
+    img.put_tg_list(cpl.TGList(1, "Local", [1, 4]))
+    img.put_tg_list(cpl.TGList(2, "Wide", [2, 3]))
+    chans = [
+        cpl.Channel(1, "Simplex 446", 446_000_000, 446_000_000, bw_25k=True),
+        cpl.Channel(2, "Rptr W1AW", 147_330_000, 147_930_000, rx_tone="", tx_tone="88.5", bw_25k=True),
+        cpl.Channel(3, "Rptr DCS", 442_100_000, 447_100_000, rx_tone="D023N", tx_tone="D023N"),
+        cpl.Channel(4, "DMR Local", 441_000_000, 446_000_000, digital=True, color_code=1, timeslot=2,
+                    contact=1, tg_list=1),
+        cpl.Channel(5, "DMR Wide", 441_000_000, 446_000_000, digital=True, color_code=1, timeslot=1,
+                    contact=2, tg_list=2),
+        cpl.Channel(6, "DMR Enc", 441_000_000, 446_000_000, digital=True, color_code=3, timeslot=1,
+                    contact=4, key=2),
+        cpl.Channel(7, "DMR Clear", 441_000_000, 446_000_000, digital=True, color_code=3, timeslot=1,
+                    contact=4, key=0xFF),
+        cpl.Channel(130, "Bank 2 Simplex", 145_500_000, 145_500_000, bw_25k=True),
+        cpl.Channel(131, "Bank 2 DMR", 433_450_000, 433_450_000, digital=True, color_code=1, contact=5),
+    ]
+    for ch in chans:
+        img.put_channel(ch)
+    img.put_zones([cpl.Zone(1, "Analog", [1, 2, 3, 130]), cpl.Zone(2, "DMR", [4, 5, 6, 7, 131])], cpz=80)
+    return img

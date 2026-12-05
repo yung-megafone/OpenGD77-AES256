@@ -1,0 +1,361 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 yung-megafone
+"""The Codeplug tab: read the radio's codeplug, open and save backups, and browse its channels, zones, contacts
+and TG lists. Read-only for now: writing to the radio comes once reads are proven on hardware."""
+import os
+import time
+
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
+                               QTabWidget, QVBoxLayout, QWidget)
+
+from ..core import codeplug as cps
+from ..core import keys
+from . import theme
+
+CH_COLUMNS = ["#", "Name", "Mode", "RX MHz", "TX MHz", "Power", "RX tone", "TX tone", "CC", "TS", "Contact",
+              "TG list", "Key", "BW", "TOT", "Flags"]
+CONTACT_COLUMNS = ["#", "Name", "ID", "Type", "TS override"]
+ZONE_COLUMNS = ["#", "Name", "Channels"]
+TG_COLUMNS = ["#", "Name", "Contacts"]
+MEMBER_CH_COLUMNS = ["Ch", "Name", "Mode", "RX MHz"]
+MEMBER_CT_COLUMNS = ["Contact", "Name", "ID", "Type"]
+
+
+class _Progress(QObject):
+    step = Signal(int, int)         # emitted from the radio thread, delivered on the UI thread
+
+
+def _item(value, align_right=False):
+    """A read-only cell; ints sort as numbers."""
+    it = QTableWidgetItem()
+    if isinstance(value, int) and not isinstance(value, bool):
+        it.setData(Qt.ItemDataRole.DisplayRole, value)
+    else:
+        it.setText("" if value is None else str(value))
+    if align_right:
+        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    return it
+
+
+def _table(columns, sortable=False, stretch=True):
+    t = QTableWidget(0, len(columns))
+    t.setHorizontalHeaderLabels(columns)
+    t.verticalHeader().hide()
+    t.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
+    t.setAlternatingRowColors(True)
+    t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    hh = t.horizontalHeader()
+    hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    hh.setStretchLastSection(stretch)
+    hh.setMinimumSectionSize(28)
+    t.setSortingEnabled(sortable)
+    return t
+
+
+def _fill(table, rows, right_cols=()):
+    """Replace a table's rows; `rows` are lists of cell values."""
+    sorting = table.isSortingEnabled()
+    table.setSortingEnabled(False)
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        for c, v in enumerate(row):
+            table.setItem(r, c, _item(v, c in right_cols))
+    table.setSortingEnabled(sorting)
+
+
+class CodeplugTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.image = None           # the codeplug's bytes (cps.Image), from the radio or a backup
+        self.cp = None              # its decoded form (cps.Codeplug)
+        self.source = None          # where it came from, for the label
+        self.saved = True           # False after a radio read until it is saved
+        self._progress = _Progress()
+        self._progress.step.connect(self._read_progress)
+
+        lay = QVBoxLayout(self)
+        m = theme.METRICS.margin
+        lay.setContentsMargins(m, m, m, m)
+        lay.setSpacing(8)
+
+        top = QHBoxLayout()
+        self.read_btn = QPushButton("Read from Radio")
+        self.read_btn.setToolTip("Read the codeplug from the radio (about 128 KB of its SPI flash; "
+                                 "the calibration data is not touched)")
+        self.read_btn.clicked.connect(self.read_radio)
+        self.open_btn = QPushButton("Open Backup...")
+        self.open_btn.setToolTip("Open a codeplug backup (.otcp) saved earlier")
+        self.open_btn.clicked.connect(self.open_backup)
+        self.save_btn = QPushButton("Save Backup...")
+        self.save_btn.setToolTip("Save the codeplug shown here to a backup file (.otcp): every byte read, "
+                                 "including the parts this tab does not show")
+        self.save_btn.clicked.connect(self.save_backup)
+        for b in (self.read_btn, self.open_btn, self.save_btn):
+            top.addWidget(b)
+        top.addSpacing(10)
+        self.source_label = QLabel("No codeplug loaded. Read one from the radio or open a backup.")
+        self.source_label.setObjectName("Dim")
+        top.addWidget(self.source_label, 1)
+        lay.addLayout(top)
+
+        info = QGroupBox("Radio")
+        il = QHBoxLayout(info)
+        il.setContentsMargins(10, 4, 10, 6)
+        il.setSpacing(6)
+        self.callsign = QLabel("-")
+        self.dmr_id = QLabel("-")
+        self.boot = QLabel("-")
+        self.counts = QLabel("-")
+        for lbl in (self.callsign, self.dmr_id, self.boot, self.counts):
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.callsign.setFont(theme.mono_font())
+        self.dmr_id.setFont(theme.mono_font())
+        for i, (name, value) in enumerate((("Callsign:", self.callsign), ("DMR ID:", self.dmr_id),
+                                           ("Boot text:", self.boot), ("Contents:", self.counts))):
+            if i:
+                il.addSpacing(18)
+            head = QLabel(name)
+            head.setObjectName("Dim")
+            il.addWidget(head)
+            il.addWidget(value)
+        il.addStretch(1)
+        lay.addWidget(info)
+
+        self.views = QTabWidget()
+        lay.addWidget(self.views, 1)
+
+        # channels
+        chw = QWidget()
+        cl = QVBoxLayout(chw)
+        cl.setContentsMargins(0, 6, 0, 0)
+        frow = QHBoxLayout()
+        self.ch_filter = QLineEdit()
+        self.ch_filter.setPlaceholderText("Filter by name, frequency or mode")
+        self.ch_filter.setClearButtonEnabled(True)
+        self.ch_filter.textChanged.connect(self._filter_channels)
+        frow.addWidget(QLabel("Filter:"))
+        frow.addWidget(self.ch_filter, 1)
+        cl.addLayout(frow)
+        self.ch_table = _table(CH_COLUMNS, sortable=True)
+        self.ch_table.horizontalHeaderItem(CH_COLUMNS.index("Key")).setToolTip(
+            "The channel's key record: Inherit (the global TX key), Off, or a record 1..64 on the Keys tab")
+        self.ch_table.horizontalHeaderItem(CH_COLUMNS.index("Power")).setToolTip(
+            "Master: the radio's power setting. Levels as on the MD-UV390 Plus 10 W")
+        cl.addWidget(self.ch_table, 1)
+        self.views.addTab(chw, "Channels")
+
+        # zones
+        self.zone_table = _table(ZONE_COLUMNS)
+        self.zone_members = _table(MEMBER_CH_COLUMNS, stretch=False)
+        self.zone_table.itemSelectionChanged.connect(self._zone_selected)
+        self.views.addTab(self._pair(self.zone_table, self.zone_members), "Zones")
+
+        # contacts
+        self.contact_table = _table(CONTACT_COLUMNS, sortable=True)
+        self.views.addTab(self.contact_table, "Contacts")
+
+        # TG lists
+        self.tg_table = _table(TG_COLUMNS)
+        self.tg_members = _table(MEMBER_CT_COLUMNS, stretch=False)
+        self.tg_table.itemSelectionChanged.connect(self._tg_selected)
+        self.views.addTab(self._pair(self.tg_table, self.tg_members), "TG Lists")
+
+        note = QLabel("Read-only for now: this tab reads and backs up the codeplug. Editing and writing to the "
+                      "radio come next. A backup holds every byte read, so it restores settings this tab does "
+                      "not show yet.")
+        note.setObjectName("Hint")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+
+        self._set_widths()
+        win.jobs.busy_changed.connect(lambda b: self._update_buttons())
+        self._update_buttons()
+
+    # -- layout helpers ----------------------------------------------------------------------------
+    @staticmethod
+    def _pair(left, right):
+        s = QSplitter(Qt.Orientation.Horizontal)
+        s.setChildrenCollapsible(False)
+        s.setHandleWidth(10)
+        s.addWidget(left)
+        s.addWidget(right)
+        s.setStretchFactor(0, 0)
+        s.setStretchFactor(1, 1)
+        s.setSizes([300, 600])
+        return s
+
+    def _set_widths(self):
+        fm = self.fontMetrics()
+        samples = {"#": "1024", "Name": "W" * 12, "Mode": "DMR", "RX MHz": "000.00000", "TX MHz": "000.00000",
+                   "Power": "Master", "RX tone": "D023N", "TX tone": "D023N", "CC": "15", "TS": "2",
+                   "Contact": "W" * 9, "TG list": "W" * 8, "Key": "Inherit", "BW": "12.5", "TOT": "Off"}
+        for i, col in enumerate(CH_COLUMNS):
+            text = samples.get(col, col)
+            self.ch_table.setColumnWidth(i, max(fm.horizontalAdvance(text), fm.horizontalAdvance(col)) + 22)
+        for t, widths in ((self.contact_table, ("1024", "W" * 12, "16777215", "Private", "TS override")),
+                          (self.zone_table, ("99", "W" * 12, "Channels")), (self.tg_table, ("99", "W" * 12, "Contacts")),
+                          (self.zone_members, ("1024", "W" * 12, "DMR", "000.00000")),
+                          (self.tg_members, ("Contact", "W" * 12, "16777215", "Private"))):
+            for i, text in enumerate(widths):
+                t.setColumnWidth(i, fm.horizontalAdvance(text) + 22)
+
+    def _update_buttons(self):
+        ready = not self.win.jobs.busy
+        self.read_btn.setEnabled(ready)
+        self.open_btn.setEnabled(ready)
+        self.save_btn.setEnabled(ready and self.image is not None)
+
+    def _fail(self, what, e):
+        msg = str(e) or e.__class__.__name__
+        self.win.bus.log("err", "%s: %s" % (what, msg))
+        self.win.set_status("%s failed: %s" % (what, msg), "error")
+
+    # -- actions -----------------------------------------------------------------------------------
+    def read_radio(self):
+        if not self._may_discard():
+            return
+        try:
+            svc = cps.CodeplugService(self.win.target(), log=self.win.bus.log)
+        except keys.KeyToolError as e:
+            self._fail("Radio", e)
+            return
+        self.win.set_status("Reading the codeplug...")
+
+        def work():
+            img = svc.read(lambda d, t: self._progress.step.emit(d, t))
+            return img, img.decode()
+
+        def done(result):
+            img, cp = result
+            self.show_codeplug(img, cp, "Read from the radio at %s" % time.strftime("%H:%M:%S"), saved=False)
+            self.win.set_status("Codeplug read: %s" % cps.summary(cp), "ok")
+
+        self.win.jobs.radio(work, on_done=done, on_error=lambda e: self._fail("Reading the codeplug", e))
+        self._update_buttons()
+
+    def _read_progress(self, done, total):
+        self.win.set_status("Reading the codeplug... %d%%" % (100 * done // total))
+
+    def open_backup(self, *_, path=None):
+        if not self._may_discard():
+            return
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Open Codeplug Backup", self._last_dir(), cps.BACKUP_FILTER)
+            if not path:
+                return
+        try:
+            img = cps.open_backup(path)
+            cp = img.decode()
+        except cps.CodeplugError as e:
+            self._fail("Opening the backup", e)
+            QMessageBox.warning(self, "Open Backup", str(e))
+            return
+        self.win.settings.setValue("codeplug/dir", os.path.dirname(path))
+        self.show_codeplug(img, cp, "Backup: %s" % path, saved=True)
+        self.win.bus.log("info", "opened codeplug backup %s: %s" % (path, cps.summary(cp)))
+        self.win.set_status("Opened %s" % os.path.basename(path), "ok")
+
+    def save_backup(self, *_, path=None):
+        if self.image is None:
+            return
+        if path is None:
+            default = os.path.join(self._last_dir(), "codeplug-%s%s" % (time.strftime("%Y%m%d-%H%M"),
+                                                                        cps.BACKUP_SUFFIX))
+            path, _ = QFileDialog.getSaveFileName(self, "Save Codeplug Backup", default, cps.BACKUP_FILTER)
+            if not path:
+                return
+        try:
+            path = cps.save_backup(self.image, path)
+        except cps.CodeplugError as e:
+            self._fail("Saving the backup", e)
+            QMessageBox.warning(self, "Save Backup", str(e))
+            return
+        self.win.settings.setValue("codeplug/dir", os.path.dirname(path))
+        self.saved = True
+        self.source_label.setText("%s  ·  saved to %s" % (self.source.split("  ·  ")[0], path))
+        self.win.bus.log("info", "saved codeplug backup %s" % path)
+        self.win.set_status("Saved %s" % os.path.basename(path), "ok")
+        return path
+
+    def _last_dir(self):
+        return self.win.settings.value("codeplug/dir", os.path.expanduser("~"))
+
+    def _may_discard(self):
+        """A codeplug read from the radio and not saved yet: ask before replacing it."""
+        if self.saved or self.image is None:
+            return True
+        r = QMessageBox.question(self, "Replace the codeplug?", "The codeplug read from the radio has not been "
+                                 "saved to a backup. Replace it anyway?")
+        return r == QMessageBox.StandardButton.Yes
+
+    # -- display -----------------------------------------------------------------------------------
+    def show_codeplug(self, image, cp, source, saved):
+        self.image, self.cp, self.source, self.saved = image, cp, source, saved
+        self.source_label.setText(source + ("" if saved else "  ·  not saved to a backup yet"))
+        self.callsign.setText(cp.callsign or "-")
+        self.dmr_id.setText(str(cp.dmr_id) if cp.dmr_id else "-")
+        self.boot.setText(" / ".join(t for t in (cp.boot_line1, cp.boot_line2) if t) or "-")
+        self.counts.setText("%s  ·  %d channels per zone" % (cps.summary(cp), cp.channels_per_zone))
+
+        rows = []
+        for ch in cp.channels.values():
+            dmr = ch.digital
+            rows.append([ch.number, ch.name, ch.mode, cps.mhz(ch.rx_hz), cps.mhz(ch.tx_hz), ch.power_text,
+                         "" if dmr else ch.rx_tone or "None", "" if dmr else ch.tx_tone or "None",
+                         ch.color_code if dmr else "", ch.timeslot if dmr else "",
+                         cps.contact_text(cp, ch.contact) if dmr else "", cps.tg_list_text(cp, ch.tg_list) if dmr else "",
+                         ch.key_text, "" if dmr else ("25" if ch.bw_25k else "12.5"), ch.tot_text,
+                         cps.channel_flags(ch)])
+        _fill(self.ch_table, rows, right_cols=(0, 3, 4))
+        self.ch_table.sortItems(0)
+        self._filter_channels()
+
+        _fill(self.zone_table, [[z.number, z.name, len(z.channels)] for z in cp.zones], right_cols=(0, 2))
+        _fill(self.contact_table, [[c.number, c.name, c.dmr_id, c.call_type_text, cps.ts_override_text(c)]
+                                   for c in cp.contacts.values()], right_cols=(0, 2))
+        self.contact_table.sortItems(0)
+        _fill(self.tg_table, [[g.number, g.name, len(g.contacts)] for g in cp.tg_lists.values()], right_cols=(0, 2))
+        for t in (self.zone_table, self.tg_table):
+            if t.rowCount():
+                t.selectRow(0)
+        self._zone_selected()
+        self._tg_selected()
+        self.views.setTabText(0, "Channels (%d)" % len(cp.channels))
+        self.views.setTabText(1, "Zones (%d)" % len(cp.zones))
+        self.views.setTabText(2, "Contacts (%d)" % len(cp.contacts))
+        self.views.setTabText(3, "TG Lists (%d)" % len(cp.tg_lists))
+        self._update_buttons()
+
+    def _filter_channels(self, *_):
+        words = self.ch_filter.text().lower().split()
+        cols = (1, 2, 3, 4)
+        for r in range(self.ch_table.rowCount()):
+            text = " ".join(self.ch_table.item(r, c).text().lower() for c in cols)
+            self.ch_table.setRowHidden(r, not all(w in text for w in words))
+
+    def _selected_number(self, table):
+        rows = table.selectionModel().selectedRows()
+        return table.item(rows[0].row(), 0).data(Qt.ItemDataRole.DisplayRole) if rows else None
+
+    def _zone_selected(self):
+        n = self._selected_number(self.zone_table)
+        z = self.cp.zones[n - 1] if self.cp and n else None
+        rows = []
+        for c in (z.channels if z else []):
+            ch = self.cp.channels.get(c)
+            rows.append([c, cps.channel_text(self.cp, c), ch.mode if ch else "", cps.mhz(ch.rx_hz) if ch else ""])
+        _fill(self.zone_members, rows, right_cols=(0, 3))
+
+    def _tg_selected(self):
+        n = self._selected_number(self.tg_table)
+        g = self.cp.tg_lists.get(n) if self.cp and n else None
+        rows = []
+        for c in (g.contacts if g else []):
+            ct = self.cp.contacts.get(c)
+            rows.append([c, cps.contact_text(self.cp, c), ct.dmr_id if ct else "", ct.call_type_text if ct else ""])
+        _fill(self.tg_members, rows, right_cols=(0, 2))

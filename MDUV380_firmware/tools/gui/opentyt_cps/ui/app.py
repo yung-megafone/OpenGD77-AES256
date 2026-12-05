@@ -2,7 +2,7 @@
 # Copyright (c) 2026 yung-megafone
 """Start the window.
 
-  python3 -m opentyt_cps [--simulate] [--screenshot out.png [--tab Keys|Firmware]]
+  python3 -m opentyt_cps [--simulate] [--screenshot out.png [--tab Codeplug|Keys|Firmware]]
 
 --screenshot renders the window (offscreen works: QT_QPA_PLATFORM=offscreen) to a PNG and exits.
 """
@@ -24,6 +24,11 @@ def build_window(simulate=False, settings=None):
 
 
 def _add_tabs(win):
+    try:
+        from .codeplug_tab import CodeplugTab
+        win.add_tab(CodeplugTab(win), "Codeplug")
+    except ImportError:
+        pass
     try:
         from .keys_tab import KeysTab
         win.add_tab(KeysTab(win), "Keys")

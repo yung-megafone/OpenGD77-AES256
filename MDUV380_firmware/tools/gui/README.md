@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # OpenTYT CPS extension
 
-A desktop app for this repository's radio tooling on the TYT MD-UV390 Plus: load and check encryption keys,
-check the codec donor, build and flash the firmware, and see every command it runs. It uses
-`tools/aes_key_tool.py` as a library and runs `flash.sh`, so it does what the command line does.
+A desktop app for this repository's radio tooling on the TYT MD-UV390 Plus: read and back up the codeplug and
+browse its channels, zones, contacts and TG lists, load and check encryption keys, check the codec donor, build
+and flash the firmware, and see every command it runs. It uses `tools/codeplug.py` and `tools/aes_key_tool.py`
+as libraries and runs `flash.sh`, so it does what the command line does.
 
 New to OpenTYT? The [getting-started guide](../../../docs/GETTING_STARTED.md) walks through the whole process
 with this app, from a stock radio to encrypted calls.
@@ -21,7 +22,7 @@ MDUV380_firmware/tools/gui/.venv/bin/python MDUV380_firmware/tools/gui/run_gui.p
 Building also needs the Arm GNU Toolchain 14.2.Rel1 and make (see the guide, section 2). For the radio's USB
 permissions on Linux, install the udev rules described there.
 
-**Windows:** the Keys tab works with Python and pyserial (the radio is a COM port). The Firmware tab runs
+**Windows:** the Codeplug and Keys tabs work with Python and pyserial (the radio is a COM port). The Firmware tab runs
 `flash.sh`, a bash script, so it needs bash (WSL2); see the guide for flashing from Windows with the loader.
 
 ## The window
@@ -29,6 +30,27 @@ permissions on Linux, install the udev rules described there.
 **Radio port** finds the radio (USB `1fc9:0094`) by itself; pick a port to override it, or **Simulated
 radio** to work without hardware. The mode indicator, at the top right and in the status bar, shows whether
 the radio is in **Normal mode** (keys can be loaded) or **DFU mode** (it can be flashed).
+
+### Codeplug tab
+
+![The Codeplug tab (simulated radio)](docs/codeplug-tab.png)
+
+**Read from Radio** reads the codeplug (about 128 KB of the radio's SPI flash, in 1 KB blocks; the calibration
+data at 0x10000 is never read or written) and shows the callsign, DMR ID, boot text and four lists: **Channels**
+(sortable, with a filter), **Zones** and **TG Lists** (pick one to see its members), and **Contacts**. A channel's
+**Key** column is its key record on the Keys tab (Inherit means the global TX key).
+
+**Save Backup** writes everything read to a `.otcp` file: the bytes of both codeplug areas with their addresses
+and a CRC-32, so a damaged file is refused when opened. **Open Backup** shows a saved one. The tab asks before
+replacing a codeplug read from the radio that has not been saved yet. The same reads and backups work from the
+command line:
+
+```sh
+python3 MDUV380_firmware/tools/codeplug.py read backup.otcp     # radio -> backup file
+python3 MDUV380_firmware/tools/codeplug.py show backup.otcp     # print a backup (or: show --radio)
+```
+
+The tab is read-only for now. Editing and writing to the radio come next.
 
 ### Keys tab
 
@@ -85,7 +107,7 @@ only their size, and the radio's key checks are 16-bit check values, not keys.
 
 ### Simulated radio
 
-On the **Radio** menu, or with `--simulate`. It answers like the firmware, including its key table, and can act
+On the **Radio** menu, or with `--simulate`. It answers like the firmware, including its key table and a sample codeplug, and can act
 out the failures `aes_key_tool.py` handles (a refused write, a wrong-bytes write, old firmware, no reply), or be
 in DFU mode. **Flash** with the simulated radio only prints the command it would run.
 

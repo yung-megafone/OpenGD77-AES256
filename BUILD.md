@@ -334,7 +334,8 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 
 | Tool | Purpose |
 | --- | --- |
-| `gui/run_gui.py` | The OpenTYT CPS extension: keys, donor check, build, flash, console (see `gui/README.md`) |
+| `gui/run_gui.py` | The OpenTYT CPS: codeplug read, backups and browsing, keys, donor check, build, flash, console (see `gui/README.md`) |
+| `codeplug.py` | The codeplug (channels, zones, contacts, TG lists, callsign and DMR ID): `read FILE` saves the radio's codeplug to a backup (`.otcp`), `show FILE` or `show --radio` prints it; also a Python library |
 | `aes_key_tool.py` | The key store: list, write (all four kinds, key ID, name), delete, reveal, wipe, global TX key, every write verified; also a Python library |
 | `aes_channel_key.py` | A channel's Key setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the stock TYT key table layout (unwrap, the TX flag), for old backups and stock radios |
@@ -370,6 +371,12 @@ stock-TYT frames, and its key store, transmit and receive through the hook (seve
 **Key tool** (the CLI against the simulated radio in `tests/fake_radio.py`; any Python 3):
 ```sh
 cd MDUV380_firmware && python3 tests/test_key_tool.py
+```
+
+**Codeplug** (`tools/codeplug.py`: its addresses against `codeplug.c`, its channel and contact records decoded by
+the firmware's own structs compiled with gcc, the encodings, backups, and a read from the simulated radio):
+```sh
+cd MDUV380_firmware && python3 tests/test_codeplug.py
 ```
 
 **TYT EP capture check** (`tools/tyt_ep_capture_check.py` on synthetic dsd-fme logs; any Python 3):

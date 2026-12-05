@@ -15,6 +15,7 @@ FLASH_SH = os.path.join(REPO_DIR, "flash.sh")
 LOADER = os.path.join(TOOLS_DIR, "opengd77_stm32_firmware_loader.py")
 VERIFY_DONOR = os.path.join(TOOLS_DIR, "verify_codec_donor.py")
 KEY_TOOL = os.path.join(TOOLS_DIR, "aes_key_tool.py")
+CODEPLUG_TOOL = os.path.join(TOOLS_DIR, "codeplug.py")
 BUILD_BIN = os.path.join(FW_DIR, "build", "openuv380-10w.bin")
 
 
@@ -27,6 +28,11 @@ def _import_from(directory, name):
 def key_tool():
     """The aes_key_tool module, imported as a library."""
     return _import_from(TOOLS_DIR, "aes_key_tool")
+
+
+def codeplug():
+    """tools/codeplug.py: the codeplug layout, backups and reads."""
+    return _import_from(TOOLS_DIR, "codeplug")
 
 
 def fake_radio():

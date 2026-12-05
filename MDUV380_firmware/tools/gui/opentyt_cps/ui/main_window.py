@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""The main window: brand strip, radio strip, Keys / Firmware tabs, console dock, status bar."""
+"""The main window: brand strip, radio strip, Codeplug / Keys / Firmware tabs, console dock, status bar."""
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (QComboBox, QDockWidget, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
@@ -148,7 +148,7 @@ class MainWindow(QMainWindow):
         title = QLabel(APP_NAME)
         title.setObjectName("BrandTitle")
         title.setFont(theme.title_font())
-        sub = QLabel("TYT MD-UV390 Plus  ·  key loader, build and flash for the OpenTYT firmware")
+        sub = QLabel("TYT MD-UV390 Plus  ·  codeplug, keys, build and flash for the OpenTYT firmware")
         sub.setObjectName("BrandSubtitle")
         bl.addWidget(title)
         bl.addWidget(sub, 1, Qt.AlignmentFlag.AlignBottom)
@@ -351,8 +351,8 @@ class MainWindow(QMainWindow):
 
     def show_about(self):
         QMessageBox.about(self, "About %s" % APP_NAME,
-                          "<b>%s %s</b><p>A desktop front end for the OpenTYT firmware's key loader "
-                          "(tools/aes_key_tool.py), build and flash scripts.</p>"
+                          "<b>%s %s</b><p>A desktop CPS for the OpenTYT firmware: the codeplug "
+                          "(tools/codeplug.py), the key loader (tools/aes_key_tool.py), build and flash.</p>"
                           "<p>MIT licence. See Help &gt; Credits for authors and libraries.</p>" % (APP_NAME, __version__))
 
     def closeEvent(self, ev):
