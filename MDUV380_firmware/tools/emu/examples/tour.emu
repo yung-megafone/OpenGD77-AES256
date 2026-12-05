@@ -1,0 +1,13 @@
+# A tour of the main screens with the demo codeplug:
+#   tools/emu/emu.py tools/emu/examples/tour.emu --out /tmp/shots
+wait 3000               # the splash screen stays up for about 2 s
+shot channel
+key ROT_UP              # the channel knob: next channel in the zone
+shot channel-next
+key MENU                # the menu opens on Zone
+shot menu
+keys DOWN DOWN DOWN DOWN
+shot menu-firmware-info
+key MENU
+wait 500
+shot firmware-info

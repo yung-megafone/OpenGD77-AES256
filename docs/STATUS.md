@@ -17,6 +17,8 @@ in here.
 | Codeplug write and restore | `39b9747` | A write sends only the bytes that differ and saves an automatic backup first. It reads every written sector back before rebooting the radio. It never touches calibration, the radio's settings, QuickKeys or VFOs. Restore = open a backup, then write it. |
 | Radio identity editing | `39b9747` | Callsign, DMR ID and boot text, from the app. |
 
+| Display emulator | (next commit) | `tools/emu/`: the firmware's UI built for a PC. A script of key presses saves screenshots for the docs, from any profile, with a demo codeplug or a backup. |
+
 ## Done, not yet tried on the radio
 
 - **Channel editor** (`46f7b5d`): edit, add, duplicate and delete channels in the app. It accepts only the
@@ -64,6 +66,7 @@ cd MDUV380_firmware
 sh tests/run_all.sh                       # firmware host tests (17 programs)
 python3 tests/test_codeplug.py            # codeplug layout, reads and writes (against codeplug.c, trx.c)
 python3 tests/test_key_tool.py            # key tool against the simulated radio
+python3 tests/test_emu.py                 # the display emulator, every profile
 cd tools/gui && QT_QPA_PLATFORM=offscreen python -m pytest tests    # the app, headless
 python3 tools/fw_metrics.py measure       # size and memory against metrics/baseline-release.json
 ```

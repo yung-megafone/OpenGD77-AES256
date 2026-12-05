@@ -1,6 +1,7 @@
 MDUV380_firmware/build/
 MDUV380_firmware/build-*/
 MDUV380_firmware/build-*.log
+MDUV380_firmware/tools/emu/build/
 *.o
 *.d
 *.map

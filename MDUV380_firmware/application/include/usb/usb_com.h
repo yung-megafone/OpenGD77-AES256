@@ -71,7 +71,10 @@ void USB_DEBUG_PRINT(const char *str);
 void USB_DEBUG_printf(const char *format, ...) __attribute__((format(__printf__, 1, 2)));
 
 #if defined(ENABLE_KEY_INJECTION)
-/* Dev-only USB remote keypad. usbKeyInjectTick() is called once per main-loop
+/* Dev-only USB remote keypad (io/keyInject.c). usbKeyInjectPush() queues a key from CPS
+ * command 0x96: flags bit0 long press, bit1 hold (no release), bit2 SK2 held. */
+void usbKeyInjectPush(uint8_t key, uint8_t flags);
+/* usbKeyInjectTick() is called once per main-loop
  * iteration; when a USB-injected key is pending (and no real key is active) it
  * fills *outEvent (keyboardCode_t.event bits) + *outKey, sets *outButtons to the
  * modifier buttons to report as held with it (BUTTON_SK2 or 0), and returns true. */

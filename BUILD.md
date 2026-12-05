@@ -336,6 +336,8 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | --- | --- |
 | `gui/run_gui.py` | The OpenTYT CPS: codeplug read, backups and browsing, keys, donor check, build, flash, console (see `gui/README.md`) |
 | `codeplug.py` | The codeplug (channels, zones, contacts, TG lists, callsign and DMR ID): `read FILE` saves the radio's codeplug to a backup (`.otcp`), `show FILE` or `show --radio` prints it, `write FILE [--dry-run]` writes a backup to the radio (only the bytes that differ, never calibration or settings; saves the radio's codeplug first, verifies, reboots); also a Python library |
+| `emu/emu.py` | The display emulator: the firmware's UI built for a PC, driven by a script of key presses, saves screenshots as PNG for the docs (any profile; see `emu/README.md`) |
+| `fbmirror.py` | Screenshots and key presses on a real radio over USB (`ENABLE_KEY_INJECTION` builds) |
 | `aes_key_tool.py` | The key store: list, write (all four kinds, key ID, name), delete, reveal, wipe, global TX key, every write verified; also a Python library |
 | `aes_channel_key.py` | A channel's Key setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the stock TYT key table layout (unwrap, the TX flag), for old backups and stock radios |
@@ -378,6 +380,11 @@ the firmware's own structs compiled with gcc, the encodings, backups, a read fro
 ranges never written, refused and wrong-bytes writes, an interrupted write, no-op writes):
 ```sh
 cd MDUV380_firmware && python3 tests/test_codeplug.py
+```
+
+**Display emulator** (every profile builds for the PC, boots the demo codeplug, draws and answers keys; gcc and Pillow):
+```sh
+cd MDUV380_firmware && python3 tests/test_emu.py [PROFILE ...]
 ```
 
 **TYT EP capture check** (`tools/tyt_ep_capture_check.py` on synthetic dsd-fme logs; any Python 3):
