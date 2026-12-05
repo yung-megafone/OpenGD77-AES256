@@ -6,7 +6,7 @@ OUT=${TMPDIR:-/tmp}/opengd77-tests
 mkdir -p "$OUT"
 CRYPTO="application/source/crypto/dmr_aes.c application/source/crypto/dmr_ep.c application/source/crypto/tyt_bp.c application/source/crypto/dmr_tyt_ep.c"
 CMAC="application/source/crypto/dmr_cmac.c"
-HOOK="application/source/crypto/dmr_aes_hook.c"
+HOOK="-DKS_FLASH_BASE=0xF0000 application/source/crypto/dmr_aes_hook.c application/source/crypto/keystore.c tests/stubs/keystore_port_flash.c"
 fails=0
 run() {
     name=$1; shift
@@ -28,6 +28,8 @@ run test_rx_bootstrap -Itests/stubs -Iapplication/include tests/test_rx_bootstra
 run test_rx_bootstrap_diag -DDMR_AES_DIAG_RX -Itests/stubs -Iapplication/include tests/test_rx_bootstrap.c $HOOK $CRYPTO
 run test_rx_stale_pi  -Itests/stubs -Iapplication/include tests/test_rx_stale_pi.c $HOOK $CRYPTO
 run test_tx_state     -Itests/stubs -Iapplication/include tests/test_tx_state.c $HOOK $CRYPTO
+run test_keystore    -Iapplication/include tests/test_keystore.c application/source/crypto/keystore.c $CRYPTO
+run test_ks_import   -Itests/stubs -Iapplication/include tests/test_ks_import.c $HOOK $CRYPTO
 run test_tyt_bp      -Itests/stubs -Iapplication/include tests/test_tyt_bp.c $HOOK $CRYPTO
 run test_sms_rx       -DENABLE_DMR_DATA -Itests/stubs -Iapplication/include tests/test_sms_rx.c application/source/functions/dmr_sms.c $HOOK $CRYPTO
 run test_scanreject   -DENABLE_FAST_SCAN -Iapplication/include tests/test_scanreject.c application/source/functions/scanreject.c
