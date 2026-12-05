@@ -25,6 +25,7 @@
 /* USER CODE BEGIN INCLUDE */
 #include "usb/usb_com.h"
 #include "functions/hotspot.h"
+#include "crypto/ks_cps.h"
 #if defined(HAS_GPS)
 #include "user_interface/uiGlobals.h"
 #include "interfaces/gps.h"
@@ -415,6 +416,11 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 										s_recvCount = 3 + (Buf[2] * 13);
 									}
 #endif
+									// Key store PUT (crypto/ks_cps.h) carries up to 40 x 48-byte records.
+									if (ksCpsRequestLength(Buf, (int)recvSize) > 0)
+									{
+										s_recvCount = ksCpsRequestLength(Buf, (int)recvSize);
+									}
 #if defined(ENABLE_REMOTE_PROVISION)
 									// 0x9A (provisioning job, [2..3] = length BE) and 0x9B/5 (the 96-byte
 									// PROV block) also span several packets.

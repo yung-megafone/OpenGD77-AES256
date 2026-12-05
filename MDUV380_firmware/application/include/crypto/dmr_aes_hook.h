@@ -55,6 +55,10 @@ uint8_t dmrAesKeyWireId(uint8_t keyId);
 int     dmrAesSetKeyWireId(uint8_t keyId, uint8_t wireId);   /* 1 = stored */
 int     dmrAesSetKeyName(uint8_t keyId, const char *name);   /* up to KS_NAME_LEN characters */
 int     dmrAesKeyInfo(uint8_t keyId, ks_info_t *out);        /* kind, key ID, name; 0 if empty */
+/* Key store access for the CPS key commands (ks_cps.c); thread context only. Batch: see ks_write_batch. */
+int     dmrAesKeysBatch(ks_source_fn src, void *ctx, int txRecord);   /* 1 = written and read back */
+int     dmrAesKeysWipe(void);                                         /* erase every key and the TX record */
+int     dmrAesKeysState(void);                                        /* KS_INIT_* */
 /* Older style-based setting (CPS 0x8E, DMR_KEYID_STYLE_*): PLAIN = the record number, TYT = 0xF0|number,
  * AUTO = the kind's default. dmrAesKeyStyle() is the style last set this way (the 0x8D key check reports it). */
 uint8_t dmrAesKeyStyle(uint8_t keyId);

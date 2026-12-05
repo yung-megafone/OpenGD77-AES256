@@ -719,6 +719,30 @@ int dmrAesSetKeyStyle(uint8_t keyId, uint8_t style)
     return ok;
 }
 
+/* Key store access for the CPS key commands (ks_cps.c): a batch write of any number of records in one
+ * flash write, wiping the store, and its state. Each reloads the RAM key table. Thread context only. */
+int dmrAesKeysBatch(ks_source_fn src, void *ctx, int txRecord)
+{
+    ksOpen();
+    int ok = ks_write_batch(src, ctx, txRecord);
+    dmrAesLoadKeys();
+    return ok;
+}
+
+int dmrAesKeysWipe(void)
+{
+    ksOpen();
+    int ok = ks_wipe_all();
+    dmrAesLoadKeys();
+    return ok;
+}
+
+int dmrAesKeysState(void)
+{
+    ksOpen();
+    return ks_state();
+}
+
 int dmrAesClearKey(uint8_t keyId)
 {
     if ((keyId < 1) || (keyId > KS_MAX_RECORDS)) { return 1; }

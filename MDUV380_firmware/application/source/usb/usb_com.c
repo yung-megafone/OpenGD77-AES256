@@ -86,6 +86,7 @@ enum CPS_ACCESS_AREA
 
 
 #include "crypto/dmr_aes_hook.h"
+#include "crypto/ks_cps.h"
 #include "functions/dmr_data.h"
 #include "functions/dmr_sms.h"
 #if defined(ENABLE_REMOTE_PROVISION)
@@ -1093,6 +1094,18 @@ static void cpsStopGPSNMEA(void)
 static void cpsHandleCommand(void)
 {
 	int command = com_requestbuffer[1];
+	// Key store commands (crypto/ks_cps.h). PUT/READKEY/WIPE touch SPI flash, which needs interrupts on:
+	// bracket them like the 0x80 key write.
+	if ((command >= KS_CPS_INFO) && (command <= KS_CPS_WIPE))
+	{
+		TASK_UNLOCK_WRITE();
+		int n = ksCpsCommand((const uint8_t *)com_requestbuffer, (uint8_t *)usbComSendBuf, COM_BUFFER_SIZE);
+		TASK_LOCK_WRITE();
+		usbComSendBuf[0] = (n > 0) ? usbComSendBuf[0] : '-';
+		replyLength = (n > 0) ? n : 1;
+		hasToReply = true;
+		return;
+	}
 	switch(command)
 	{
 #if defined(ENABLE_SPECTRUM)

@@ -30,6 +30,7 @@ run test_rx_stale_pi  -Itests/stubs -Iapplication/include tests/test_rx_stale_pi
 run test_tx_state     -Itests/stubs -Iapplication/include tests/test_tx_state.c $HOOK $CRYPTO
 run test_keystore    -Iapplication/include tests/test_keystore.c application/source/crypto/keystore.c $CRYPTO
 run test_ks_import   -Itests/stubs -Iapplication/include tests/test_ks_import.c $HOOK $CRYPTO
+run test_ks_cps      -Itests/stubs -Iapplication/include tests/test_ks_cps.c application/source/crypto/ks_cps.c $HOOK $CRYPTO
 run test_tyt_bp      -Itests/stubs -Iapplication/include tests/test_tyt_bp.c $HOOK $CRYPTO
 run test_sms_rx       -DENABLE_DMR_DATA -Itests/stubs -Iapplication/include tests/test_sms_rx.c application/source/functions/dmr_sms.c $HOOK $CRYPTO
 run test_scanreject   -DENABLE_FAST_SCAN -Iapplication/include tests/test_scanreject.c application/source/functions/scanreject.c
