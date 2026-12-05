@@ -1,0 +1,991 @@
+{
+ "flags": "none",
+ "git": {
+  "branch": "OpenTYT",
+  "commit": "3318172",
+  "dirty": true
+ },
+ "measured_at": "2026-12-05T07:24:04",
+ "memory": {
+  "bss_bytes": 99228,
+  "ccm_free_bytes": 9652,
+  "ccm_used_bytes": 55884,
+  "code_bytes": 325180,
+  "code_headroom_bytes": 105780,
+  "codec_reserved_bytes": 403684,
+  "data_bytes": 12900,
+  "data_init_bytes": 68784,
+  "image_bytes": 797660,
+  "rodata_bytes": 53288,
+  "sram_free_bytes": 17404,
+  "sram_used_bytes": 113668,
+  "text_bytes": 271484
+ },
+ "modules": {
+  "/opt/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/thumb/v7e-m+fp/hard": {
+   "flash": 172,
+   "sram": 25
+  },
+  "<toolchain libs>": {
+   "flash": 34103,
+   "sram": 786
+  },
+  "Core/Src": {
+   "flash": 7808,
+   "sram": 1552
+  },
+  "Core/Startup": {
+   "flash": 474
+  },
+  "Drivers/STM32F4xx_HAL_Driver": {
+   "flash": 21944,
+   "sram": 9
+  },
+  "Middlewares/ST/STM32_USB_Device_Library": {
+   "flash": 3298,
+   "sram": 134
+  },
+  "Middlewares/Third_Party/FreeRTOS": {
+   "flash": 7836,
+   "sram": 24533
+  },
+  "USB_DEVICE/App": {
+   "flash": 1044,
+   "sram": 5444
+  },
+  "USB_DEVICE/Target": {
+   "flash": 656,
+   "sram": 1796
+  },
+  "application/source": {
+   "flash": 4285,
+   "sram": 32
+  },
+  "application/source/crypto": {
+   "ccm": 1796,
+   "flash": 9632,
+   "sram": 257
+  },
+  "application/source/dmr_codec": {
+   "ccm": 8448,
+   "codec": 297904,
+   "flash": 12688,
+   "sram": 145
+  },
+  "application/source/functions": {
+   "ccm": 10516,
+   "flash": 43017,
+   "sram": 22487
+  },
+  "application/source/hardware": {
+   "ccm": 4096,
+   "flash": 36419,
+   "sram": 42354
+  },
+  "application/source/interfaces": {
+   "flash": 7642,
+   "sram": 3967
+  },
+  "application/source/io": {
+   "flash": 4319,
+   "sram": 46
+  },
+  "application/source/usb": {
+   "flash": 3552,
+   "sram": 4126
+  },
+  "application/source/user_interface": {
+   "ccm": 31026,
+   "flash": 126013,
+   "sram": 4196
+  }
+ },
+ "objects": {
+  "/opt/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/thumb/v7e-m+fp/hard/crtbegin.c": {
+   "flash": 148,
+   "sram": 25
+  },
+  "/opt/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/thumb/v7e-m+fp/hard/crti.c": {
+   "flash": 8
+  },
+  "/opt/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-eabi/bin/../lib/gcc/arm-none-eabi/14.2.1/thumb/v7e-m+fp/hard/crtn.c": {
+   "flash": 16
+  },
+  "<toolchain>/libc_nano.a": {
+   "flash": 14513,
+   "sram": 786
+  },
+  "<toolchain>/libgcc.a": {
+   "flash": 3528
+  },
+  "<toolchain>/libm.a": {
+   "flash": 16062
+  },
+  "Core/Src/main.c": {
+   "flash": 5440,
+   "sram": 1472
+  },
+  "Core/Src/stm32f4xx_hal_msp.c": {
+   "flash": 1576
+  },
+  "Core/Src/stm32f4xx_hal_timebase_tim.c": {
+   "flash": 180,
+   "sram": 72
+  },
+  "Core/Src/stm32f4xx_it.c": {
+   "flash": 400
+  },
+  "Core/Src/syscalls.c": {
+   "flash": 112
+  },
+  "Core/Src/sysmem.c": {
+   "flash": 48,
+   "sram": 4
+  },
+  "Core/Src/system_stm32f4xx.c": {
+   "flash": 52,
+   "sram": 4
+  },
+  "Core/Startup/startup_stm32f405vgtx.c": {
+   "flash": 474
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.c": {
+   "flash": 104,
+   "sram": 9
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_adc.c": {
+   "flash": 1356
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.c": {
+   "flash": 200
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dac.c": {
+   "flash": 354
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dac_ex.c": {
+   "flash": 2
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dma.c": {
+   "flash": 1308
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_gpio.c": {
+   "flash": 478
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_i2c.c": {
+   "flash": 2134
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_i2s.c": {
+   "flash": 1138
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_i2s_ex.c": {
+   "flash": 1150
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pcd.c": {
+   "flash": 2672
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pcd_ex.c": {
+   "flash": 72
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pwr.c": {
+   "flash": 48
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc.c": {
+   "flash": 1396
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc_ex.c": {
+   "flash": 388
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rtc.c": {
+   "flash": 796
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rtc_ex.c": {
+   "flash": 102
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_spi.c": {
+   "flash": 1760
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim.c": {
+   "flash": 1898
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_tim_ex.c": {
+   "flash": 204
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c": {
+   "flash": 1836
+  },
+  "Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_ll_usb.c": {
+   "flash": 2548
+  },
+  "Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Src/usbd_cdc.c": {
+   "flash": 1072,
+   "sram": 133
+  },
+  "Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c": {
+   "flash": 850
+  },
+  "Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_ctlreq.c": {
+   "flash": 1248,
+   "sram": 1
+  },
+  "Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_ioreq.c": {
+   "flash": 128
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c": {
+   "flash": 322,
+   "sram": 2372
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/list.c": {
+   "flash": 128
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F/port.c": {
+   "flash": 848,
+   "sram": 9
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c": {
+   "flash": 504,
+   "sram": 20512
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/queue.c": {
+   "flash": 1964,
+   "sram": 64
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/tasks.c": {
+   "flash": 3103,
+   "sram": 1276
+  },
+  "Middlewares/Third_Party/FreeRTOS/Source/timers.c": {
+   "flash": 967,
+   "sram": 300
+  },
+  "USB_DEVICE/App/usb_device.c": {
+   "flash": 104,
+   "sram": 732
+  },
+  "USB_DEVICE/App/usbd_cdc_if.c": {
+   "flash": 704,
+   "sram": 4124
+  },
+  "USB_DEVICE/App/usbd_desc.c": {
+   "flash": 236,
+   "sram": 588
+  },
+  "USB_DEVICE/Target/usbd_conf.c": {
+   "flash": 656,
+   "sram": 1796
+  },
+  "application/source/applicationMain.c": {
+   "flash": 4285,
+   "sram": 32
+  },
+  "application/source/crypto/dmr_aes.c": {
+   "ccm": 672,
+   "flash": 4924,
+   "sram": 257
+  },
+  "application/source/crypto/dmr_aes_hook.c": {
+   "ccm": 1124,
+   "flash": 4240
+  },
+  "application/source/crypto/dmr_ep.c": {
+   "flash": 370
+  },
+  "application/source/crypto/tyt_bp.c": {
+   "flash": 98
+  },
+  "application/source/dmr_codec/codec.c": {
+   "ccm": 8448,
+   "flash": 12116,
+   "sram": 1
+  },
+  "application/source/dmr_codec/codec_bin.c": {
+   "codec": 297904
+  },
+  "application/source/dmr_codec/codec_interface.c": {
+   "flash": 572,
+   "sram": 144
+  },
+  "application/source/functions/aprs.c": {
+   "flash": 7114,
+   "sram": 550
+  },
+  "application/source/functions/calibration.c": {
+   "ccm": 512,
+   "flash": 2088
+  },
+  "application/source/functions/codeplug.c": {
+   "flash": 5041,
+   "sram": 8749
+  },
+  "application/source/functions/featureArena.c": {
+   "flash": 104,
+   "sram": 11905
+  },
+  "application/source/functions/hotspot.c": {
+   "ccm": 392,
+   "flash": 9174,
+   "sram": 432
+  },
+  "application/source/functions/rxPowerSaving.c": {
+   "flash": 704,
+   "sram": 14
+  },
+  "application/source/functions/satellite.c": {
+   "flash": 4600,
+   "sram": 76
+  },
+  "application/source/functions/settings.c": {
+   "flash": 1156,
+   "sram": 416
+  },
+  "application/source/functions/sound.c": {
+   "ccm": 5824,
+   "flash": 6848,
+   "sram": 64
+  },
+  "application/source/functions/ticks.c": {
+   "flash": 428,
+   "sram": 128
+  },
+  "application/source/functions/trx.c": {
+   "flash": 4008,
+   "sram": 94
+  },
+  "application/source/functions/voicePrompts.c": {
+   "ccm": 3788,
+   "flash": 1240,
+   "sram": 19
+  },
+  "application/source/functions/vox.c": {
+   "flash": 512,
+   "sram": 40
+  },
+  "application/source/hardware/AT1846S.c": {
+   "flash": 2195,
+   "sram": 763
+  },
+  "application/source/hardware/EEPROM.c": {
+   "flash": 8
+  },
+  "application/source/hardware/HR-C6000.c": {
+   "flash": 10355,
+   "sram": 439
+  },
+  "application/source/hardware/HX8353E_display.c": {
+   "flash": 21725,
+   "sram": 41099
+  },
+  "application/source/hardware/SPI_Flash.c": {
+   "ccm": 4096,
+   "flash": 948,
+   "sram": 4
+  },
+  "application/source/hardware/radioHardwareInterface.c": {
+   "flash": 1188,
+   "sram": 49
+  },
+  "application/source/interfaces/adc.c": {
+   "flash": 764,
+   "sram": 11
+  },
+  "application/source/interfaces/batteryAndPowerManagement.c": {
+   "flash": 2024,
+   "sram": 66
+  },
+  "application/source/interfaces/clockManager.c": {
+   "flash": 252,
+   "sram": 2
+  },
+  "application/source/interfaces/dac.c": {
+   "flash": 40
+  },
+  "application/source/interfaces/gpio.c": {
+   "flash": 164,
+   "sram": 405
+  },
+  "application/source/interfaces/gps.c": {
+   "flash": 2928,
+   "sram": 888
+  },
+  "application/source/interfaces/i2s.c": {
+   "flash": 364,
+   "sram": 2564
+  },
+  "application/source/interfaces/interrupts.c": {
+   "flash": 48
+  },
+  "application/source/interfaces/pit.c": {
+   "sram": 28
+  },
+  "application/source/interfaces/settingsStorage.c": {
+   "flash": 24
+  },
+  "application/source/interfaces/spi.c": {
+   "flash": 1032,
+   "sram": 2
+  },
+  "application/source/interfaces/wdog.c": {
+   "flash": 2,
+   "sram": 1
+  },
+  "application/source/io/Leds.c": {
+   "flash": 240,
+   "sram": 6
+  },
+  "application/source/io/buttons.c": {
+   "flash": 880,
+   "sram": 9
+  },
+  "application/source/io/display.c": {
+   "flash": 1581,
+   "sram": 2
+  },
+  "application/source/io/keyboard.c": {
+   "flash": 1618,
+   "sram": 29
+  },
+  "application/source/usb/usb_com.c": {
+   "flash": 3552,
+   "sram": 4126
+  },
+  "application/source/user_interface/menuAESKeys.c": {
+   "ccm": 78,
+   "flash": 2266
+  },
+  "application/source/user_interface/menuAPRSOptions.c": {
+   "flash": 2404,
+   "sram": 50
+  },
+  "application/source/user_interface/menuCalibration.c": {
+   "flash": 2302,
+   "sram": 68
+  },
+  "application/source/user_interface/menuChannelDetails.c": {
+   "flash": 8083,
+   "sram": 170
+  },
+  "application/source/user_interface/menuContactDetails.c": {
+   "flash": 2420,
+   "sram": 90
+  },
+  "application/source/user_interface/menuContactList.c": {
+   "flash": 2396,
+   "sram": 85
+  },
+  "application/source/user_interface/menuDisplayMenuList.c": {
+   "flash": 648,
+   "sram": 1
+  },
+  "application/source/user_interface/menuDisplayOptions.c": {
+   "flash": 3588,
+   "sram": 1
+  },
+  "application/source/user_interface/menuFirmwareInfoScreen.c": {
+   "flash": 803,
+   "sram": 9
+  },
+  "application/source/user_interface/menuGPS.c": {
+   "flash": 4952,
+   "sram": 72
+  },
+  "application/source/user_interface/menuGeneralOptions.c": {
+   "flash": 2676,
+   "sram": 1
+  },
+  "application/source/user_interface/menuLanguage.c": {
+   "flash": 1136,
+   "sram": 1
+  },
+  "application/source/user_interface/menuLastHeard.c": {
+   "flash": 2120,
+   "sram": 18
+  },
+  "application/source/user_interface/menuRSSIScreen.c": {
+   "flash": 1081,
+   "sram": 12
+  },
+  "application/source/user_interface/menuRadioInfos.c": {
+   "ccm": 528,
+   "flash": 6231,
+   "sram": 519
+  },
+  "application/source/user_interface/menuRadioOptions.c": {
+   "flash": 2036,
+   "sram": 1
+  },
+  "application/source/user_interface/menuSatelliteScreen.c": {
+   "flash": 7069,
+   "sram": 251
+  },
+  "application/source/user_interface/menuSoundOptions.c": {
+   "flash": 2328,
+   "sram": 1
+  },
+  "application/source/user_interface/menuSystem.c": {
+   "flash": 2456,
+   "sram": 929
+  },
+  "application/source/user_interface/menuThemeOptions.c": {
+   "flash": 2740,
+   "sram": 226
+  },
+  "application/source/user_interface/menuZoneList.c": {
+   "flash": 568,
+   "sram": 1
+  },
+  "application/source/user_interface/uiCPS.c": {
+   "flash": 324,
+   "sram": 15
+  },
+  "application/source/user_interface/uiChannelMode.c": {
+   "flash": 10362,
+   "sram": 99
+  },
+  "application/source/user_interface/uiGlobals.c": {
+   "ccm": 212,
+   "flash": 64,
+   "sram": 884
+  },
+  "application/source/user_interface/uiHotspot.c": {
+   "flash": 2335,
+   "sram": 20
+  },
+  "application/source/user_interface/uiLocalisation.c": {
+   "flash": 9545,
+   "sram": 4
+  },
+  "application/source/user_interface/uiLockScreen.c": {
+   "flash": 928,
+   "sram": 10
+  },
+  "application/source/user_interface/uiMessageBox.c": {
+   "flash": 1200,
+   "sram": 10
+  },
+  "application/source/user_interface/uiNotification.c": {
+   "ccm": 25600,
+   "flash": 1957,
+   "sram": 104
+  },
+  "application/source/user_interface/uiPowerOff.c": {
+   "flash": 216,
+   "sram": 4
+  },
+  "application/source/user_interface/uiPrivateCall.c": {
+   "flash": 469,
+   "sram": 2
+  },
+  "application/source/user_interface/uiSplashScreen.c": {
+   "flash": 597,
+   "sram": 9
+  },
+  "application/source/user_interface/uiTxScreen.c": {
+   "flash": 2432,
+   "sram": 37
+  },
+  "application/source/user_interface/uiTxTgPcContactOwnId.c": {
+   "flash": 2373,
+   "sram": 124
+  },
+  "application/source/user_interface/uiUtilities.c": {
+   "ccm": 4608,
+   "flash": 18574,
+   "sram": 176
+  },
+  "application/source/user_interface/uiVFOMode.c": {
+   "flash": 14334,
+   "sram": 192
+  }
+ },
+ "profile": "release",
+ "schema": 1,
+ "stack": {
+  "dynamic_or_bounded": 1,
+  "functions_measured": 2236,
+  "largest": [
+   {
+    "bytes": 2552,
+    "file": "application/source/user_interface/menuSatelliteScreen.c",
+    "function": "loadKeps",
+    "kind": "static"
+   },
+   {
+    "bytes": 2064,
+    "file": "application/source/usb/usb_com.c",
+    "function": "USB_DEBUG_printf",
+    "kind": "static"
+   },
+   {
+    "bytes": 728,
+    "file": "application/source/user_interface/uiChannelMode.c",
+    "function": "initSortedChannels.part.0",
+    "kind": "static"
+   },
+   {
+    "bytes": 616,
+    "file": "application/source/dmr_codec/codec.c",
+    "function": "initFrame",
+    "kind": "static"
+   },
+   {
+    "bytes": 600,
+    "file": "application/source/functions/hotspot.c",
+    "function": "handleHotspotRequest",
+    "kind": "static"
+   },
+   {
+    "bytes": 592,
+    "file": "application/source/user_interface/uiSplashScreen.c",
+    "function": "uiSplashScreen",
+    "kind": "static"
+   },
+   {
+    "bytes": 536,
+    "file": "application/source/functions/hotspot.c",
+    "function": "LUT_Mult",
+    "kind": "static"
+   },
+   {
+    "bytes": 416,
+    "file": "application/source/user_interface/menuChannelDetails.c",
+    "function": "updateScreen",
+    "kind": "static"
+   },
+   {
+    "bytes": 408,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "dmr_aes_crypt_frame",
+    "kind": "static"
+   },
+   {
+    "bytes": 312,
+    "file": "application/source/interfaces/gps.c",
+    "function": "gpsTick",
+    "kind": "static"
+   },
+   {
+    "bytes": 304,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "dmr_aes_voice_xor.part.0",
+    "kind": "static"
+   },
+   {
+    "bytes": 296,
+    "file": "application/source/user_interface/menuChannelDetails.c",
+    "function": "handleEvent",
+    "kind": "static"
+   },
+   {
+    "bytes": 288,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "aes256_ofb_keystream",
+    "kind": "static"
+   },
+   {
+    "bytes": 288,
+    "file": "application/source/crypto/dmr_ep.c",
+    "function": "dmr_ep_superframe_keystream",
+    "kind": "static"
+   },
+   {
+    "bytes": 256,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "dmr_sms_ecb_decrypt",
+    "kind": "static"
+   },
+   {
+    "bytes": 256,
+    "file": "application/source/user_interface/menuZoneList.c",
+    "function": "updateScreen",
+    "kind": "static"
+   },
+   {
+    "bytes": 248,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "aes256_ecb_encrypt",
+    "kind": "static"
+   },
+   {
+    "bytes": 248,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "aes256_ecb_decrypt",
+    "kind": "static"
+   },
+   {
+    "bytes": 240,
+    "file": "application/source/user_interface/menuSatelliteScreen.c",
+    "function": "updateScreen",
+    "kind": "static"
+   },
+   {
+    "bytes": 232,
+    "file": "application/source/functions/codeplug.c",
+    "function": "codeplugContactGetRXGroup",
+    "kind": "static"
+   },
+   {
+    "bytes": 224,
+    "file": "application/source/crypto/dmr_aes.c",
+    "function": "dmr_le_mi_decode",
+    "kind": "static"
+   },
+   {
+    "bytes": 224,
+    "file": "application/source/interfaces/spi.c",
+    "function": "SPI0ReadPageRegByteArray",
+    "kind": "static"
+   },
+   {
+    "bytes": 224,
+    "file": "application/source/user_interface/uiVFOMode.c",
+    "function": "vfoSweepUpdateSamples",
+    "kind": "static"
+   },
+   {
+    "bytes": 208,
+    "file": "application/source/functions/aprs.c",
+    "function": "aprsBeaconingSendBeacon",
+    "kind": "static"
+   },
+   {
+    "bytes": 200,
+    "file": "application/source/usb/usb_com.c",
+    "function": "cpsHandleCommand",
+    "kind": "static"
+   }
+  ],
+  "objects_total": 154,
+  "objects_with_data": 154
+ },
+ "symbols": {
+  "flash": [
+   {
+    "bytes": 9612,
+    "name": "languages"
+   },
+   {
+    "bytes": 9315,
+    "name": "font_16x32_compressed"
+   },
+   {
+    "bytes": 8192,
+    "name": "MASTER_MATRIX"
+   },
+   {
+    "bytes": 6188,
+    "name": "uiVFOMode"
+   },
+   {
+    "bytes": 4204,
+    "name": "uiChannelMode"
+   },
+   {
+    "bytes": 4096,
+    "name": "sine_beep16"
+   },
+   {
+    "bytes": 3960,
+    "name": "handleHotspotRequest"
+   },
+   {
+    "bytes": 3780,
+    "name": "applicationMainTask"
+   },
+   {
+    "bytes": 3576,
+    "name": "font_8x16"
+   },
+   {
+    "bytes": 3564,
+    "name": "updateScreen"
+   },
+   {
+    "bytes": 3516,
+    "name": "handleEvent"
+   },
+   {
+    "bytes": 3224,
+    "name": "aprsBeaconingSendBeacon"
+   },
+   {
+    "bytes": 3218,
+    "name": "updateScreen.isra.0"
+   },
+   {
+    "bytes": 3196,
+    "name": "__ieee754_pow"
+   },
+   {
+    "bytes": 3000,
+    "name": "_strtod_l"
+   },
+   {
+    "bytes": 2576,
+    "name": "updateScreen"
+   },
+   {
+    "bytes": 2500,
+    "name": "updateScreen"
+   },
+   {
+    "bytes": 2492,
+    "name": "hrc6000SysInterruptHandler"
+   },
+   {
+    "bytes": 2440,
+    "name": "menuSatelliteScreen"
+   },
+   {
+    "bytes": 2436,
+    "name": "hrc6000TimeslotInterruptHandler"
+   },
+   {
+    "bytes": 2292,
+    "name": "menuRadioInfos"
+   },
+   {
+    "bytes": 2184,
+    "name": "__kernel_rem_pio2"
+   },
+   {
+    "bytes": 2064,
+    "name": "uiUtilityRenderHeader"
+   },
+   {
+    "bytes": 2032,
+    "name": "menuTxScreen"
+   },
+   {
+    "bytes": 2028,
+    "name": "ambebuffer_decode_init"
+   }
+  ],
+  "ram": [
+   {
+    "bytes": 40960,
+    "ccm": false,
+    "name": "screenBufData"
+   },
+   {
+    "bytes": 25600,
+    "ccm": true,
+    "name": "screenNotificationBufData"
+   },
+   {
+    "bytes": 20480,
+    "ccm": false,
+    "name": "ucHeap"
+   },
+   {
+    "bytes": 11904,
+    "ccm": false,
+    "name": "s_arena"
+   },
+   {
+    "bytes": 8448,
+    "ccm": true,
+    "name": "codecState"
+   },
+   {
+    "bytes": 8272,
+    "ccm": false,
+    "name": "codeplugContactsCache"
+   },
+   {
+    "bytes": 4800,
+    "ccm": true,
+    "name": "audioAndHotspotDataBuffer"
+   },
+   {
+    "bytes": 4608,
+    "ccm": true,
+    "name": "callsList"
+   },
+   {
+    "bytes": 4096,
+    "ccm": true,
+    "name": "SPI_Flash_sectorbuffer"
+   },
+   {
+    "bytes": 2052,
+    "ccm": true,
+    "name": "ambeData"
+   },
+   {
+    "bytes": 2048,
+    "ccm": false,
+    "name": "UserTxBufferFS"
+   },
+   {
+    "bytes": 2048,
+    "ccm": false,
+    "name": "UserRxBufferFS"
+   },
+   {
+    "bytes": 2048,
+    "ccm": false,
+    "name": "usbComSendBuf"
+   },
+   {
+    "bytes": 2048,
+    "ccm": false,
+    "name": "com_requestbuffer"
+   },
+   {
+    "bytes": 1472,
+    "ccm": true,
+    "name": "tableOfContents"
+   },
+   {
+    "bytes": 1280,
+    "ccm": false,
+    "name": "i2s_Tx_Buffer"
+   },
+   {
+    "bytes": 1280,
+    "ccm": false,
+    "name": "i2s_Rx_Buffer"
+   },
+   {
+    "bytes": 1252,
+    "ccm": false,
+    "name": "hpcd_USB_OTG_FS"
+   },
+   {
+    "bytes": 1120,
+    "ccm": false,
+    "name": "pxReadyTasksLists"
+   },
+   {
+    "bytes": 1024,
+    "ccm": false,
+    "name": "Timer_Stack.0"
+   },
+   {
+    "bytes": 1024,
+    "ccm": true,
+    "name": "melody_generic"
+   },
+   {
+    "bytes": 762,
+    "ccm": false,
+    "name": "registerCache"
+   },
+   {
+    "bytes": 732,
+    "ccm": false,
+    "name": "hUsbDeviceFS"
+   },
+   {
+    "bytes": 656,
+    "ccm": false,
+    "name": "menuFunctions"
+   },
+   {
+    "bytes": 584,
+    "ccm": true,
+    "name": "s_aesBlk"
+   }
+  ]
+ },
+ "tests": null
+}

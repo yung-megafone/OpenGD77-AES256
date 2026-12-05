@@ -20,3 +20,6 @@ private/
 *.codeplug.bin
 MDUV380_firmware/application/source/crypto/dmr_aes.c.bak
 MDUV380_firmware/application/source/dmr_codec/codec_interface.c.bak
+
+# fw_metrics.py: the latest run per profile (baselines in the same folder are committed)
+MDUV380_firmware/metrics/last-*.json
