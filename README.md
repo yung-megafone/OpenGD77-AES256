@@ -31,7 +31,8 @@ every build includes the encryption.
 | You want to | Read |
 | --- | --- |
 | Go from a stock radio to OpenTYT with keys loaded and channels encrypting | **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** |
-| Use the desktop app (keys, donor check, build, flash) | [MDUV380_firmware/tools/gui/README.md](MDUV380_firmware/tools/gui/README.md) |
+| Use the desktop app (codeplug, keys, donor check, build, flash) | [MDUV380_firmware/tools/gui/README.md](MDUV380_firmware/tools/gui/README.md) |
+| See where development stands and what comes next | [docs/STATUS.md](docs/STATUS.md) |
 | Build with other options, use the tools, run the tests, read how it works | [BUILD.md](BUILD.md) |
 | Remote provisioning over DMR (design) | [MDUV380_firmware/PROVISIONING.md](MDUV380_firmware/PROVISIONING.md) |
 | Operate the radio (general OpenGD77 use, codeplugs) | [OpenGD77 user guide](https://github.com/LibreDMR/OpenGD77_UserGuide) |
@@ -41,9 +42,10 @@ In short:
 ```sh
 ./flash.sh '/path/to/MD9600-CSV(2571V5)-V26.45.bin'       # radio in DFU mode: check donor, build, flash
 python3 MDUV380_firmware/tools/aes_key_tool.py --record 1 --key <64 hex> --tx-key 1   # load a key, make it the TX key
+python3 MDUV380_firmware/tools/codeplug.py read backup.otcp                             # back up the codeplug
 ```
 
-or do both from the app: `python3 MDUV380_firmware/tools/gui/run_gui.py`.
+or do all of it from the app: `python3 MDUV380_firmware/tools/gui/run_gui.py`.
 
 DMR needs the AMBE+2 vocoder, which no OpenGD77 source or build contains: the firmware loader merges it at
 flash time from TYT's **MD-9600 V5** firmware, which you supply. **Flash it only to a radio with the red "Plus"
@@ -67,7 +69,8 @@ sticker** on its battery side: 5 W and older 10 W MD-UV380/390 radios take OpenG
   under the radio's chip ID at rest. Load them over USB with verification (`aes_key_tool.py` or the app), or on
   the radio. Keys from the stock key table are moved over on the first boot.
 - **Per-channel keys:** each channel transmits with its own key, the global TX key, or in clear.
-- **A desktop app** (the OpenTYT CPS extension) for keys, building and flashing.
+- **A desktop CPS** (the OpenTYT CPS): read, back up, edit and write the codeplug (channels and the radio's
+  identity so far; zones, contacts and TG lists next), load and verify keys, build and flash.
 - **Optional, off by default:** encrypted DMR SMS, fast analog scan, the dual screen and the TA2TWC screens
   (the `full` profile), remote provisioning over DMR, and bench diagnostics. See
   [BUILD.md, "Build flags"](BUILD.md#build-flags).
@@ -79,7 +82,12 @@ Validated on real MD-UV390 10W Plus radios, cross-checked with HackRF captures a
 - **TX:** a stock TYT MD-UV390 decodes this firmware's AES-256 transmissions to clear voice.
 - **RX:** this firmware decrypts a stock TYT's AES-256 voice, including rapid back-to-back calls (it locks
   each new call's message indicator from the in-band late entry, as a stock receiver does).
-- **Keys:** loaded and verified over USB; they persist across reboots and firmware flashes.
+- **Keys:** loaded and verified over USB; they persist across reboots and firmware flashes. The 64-record key
+  store, its USB commands and the app's Keys tab (read, write, reveal) work on the radio.
+- **Codeplug:** the app reads a 338-channel codeplug in about a second, backs it up, writes changes back (only the
+  bytes that differ, verified, then the radio reboots) and restores backups.
+
+Where development stands, what is not yet tested on the radio, and what comes next: [docs/STATUS.md](docs/STATUS.md).
 
 ## License
 
@@ -95,8 +103,8 @@ modules are new work under the MIT licence (see the SPDX headers in those files)
   Roger VK3KYY). See the upstream project for the full contributor list.
 - **dondch** wrote the AES-256 fork: DMRA AES-256 voice and its interoperability with stock TYT radios,
   encrypted SMS, the key store and the key tool.
-- **yung-megafone** added Enhanced Privacy (RC4) voice, per-key ID styles, key verification, and the
-  OpenTYT CPS extension.
+- **yung-megafone** added Enhanced Privacy (RC4) voice, the 64-record key store with editable key IDs, key
+  verification, TYT EP and TYT BP, and the OpenTYT CPS.
 - Optional ports of the TA2TWC screens (josephddt/OpenGD77-TA2TWC) and Eren TA3BZC's dual screen.
 - The DMRA AES scheme's reference implementation is [DSD-FME](https://github.com/lwvmobile/dsd-fme) by
   lwvmobile.

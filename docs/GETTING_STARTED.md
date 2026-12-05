@@ -6,8 +6,9 @@ running a few commands. It does not assume you know OpenGD77 or the radio's inte
 
 Two ways to do each step are shown:
 
-- **The OpenTYT CPS extension**, a desktop app in this repository (`MDUV380_firmware/tools/gui`). It covers
-  building, flashing and keys with buttons, and shows every command it runs.
+- **The OpenTYT CPS**, a desktop app in this repository (`MDUV380_firmware/tools/gui`). It covers building,
+  flashing, keys and the codeplug (read, back up, edit channels, write) with buttons, and shows every command it
+  runs.
 - **The command line**: the scripts the app runs for you.
 
 > **Legal.** Encrypted voice (AES-256 and Enhanced Privacy) is illegal on amateur radio bands in most
@@ -219,9 +220,22 @@ On USB it now appears as a serial port (`1fc9:0094`, for example `/dev/ttyACM0`)
 shows **Normal mode**.
 
 OpenTYT is OpenGD77 with encryption added, so everything else works as in OpenGD77: channels, zones,
-contacts, the codeplug and its programming software. The
-[OpenGD77 user guide](https://github.com/LibreDMR/OpenGD77_UserGuide) covers normal operation and
-programming the codeplug. Program your channels before setting up their encryption (section 9).
+contacts and the codeplug. The [OpenGD77 user guide](https://github.com/LibreDMR/OpenGD77_UserGuide) covers
+normal operation. Program your channels before setting up their encryption (section 9).
+
+**Back up the codeplug first.** In the app's **Codeplug** tab press **Read from Radio**, then **Save Backup**
+(or run `python3 MDUV380_firmware/tools/codeplug.py read backup.otcp`). The tab lists the channels, zones,
+contacts and TG lists. To change the codeplug:
+
+- **Channels:** select one and edit it in the panel beside the table, then **Apply**. **New**, **Duplicate** and
+  **Delete** are above the table. The editor only accepts frequencies the radio can tune and tones it offers.
+- **Callsign, DMR ID, boot text:** **Edit...** in the Radio box.
+- **Write to Radio** shows what will change, saves the radio's current codeplug as an automatic backup, writes
+  only what differs, checks it, and reboots the radio. To undo, open a backup and Write to Radio.
+
+Zones, contacts and TG lists cannot be edited in the app yet: use the radio's menus or the OpenGD77 CPS for
+those for now. The app never writes the calibration data or the radio's settings. See the
+[app's README](../MDUV380_firmware/tools/gui/README.md#codeplug-tab) for the details.
 
 **If the radio came from stock TYT firmware with keys in it:** on its first start OpenTYT moves them into
 its own key store, keeping their numbers, names and key IDs. Press **Read Keys** (section 8) to see what is
@@ -448,7 +462,8 @@ All paths are relative to `MDUV380_firmware/` unless they start with `./`.
 
 | Command | What it does |
 | --- | --- |
-| `tools/gui/run_gui.py [--simulate]` | The OpenTYT CPS extension (keys, build, flash) |
+| `tools/gui/run_gui.py [--simulate]` | The OpenTYT CPS (codeplug, keys, build, flash) |
+| `tools/codeplug.py read / show / write FILE` | Back up, print and restore the codeplug (`write --dry-run` shows the changes) |
 | `./flash.sh DONOR [PROFILE]` | Check the donor, build, flash (radio in DFU mode) |
 | `./flash.sh --build-only [PROFILE]` | Build only |
 | `make -j$(nproc) PROFILE=...` | Build only, without `flash.sh` |

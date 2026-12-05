@@ -526,7 +526,15 @@ mismatch would only be cosmetic, and `dmrProvCrc9()` / `prov_packet.crc9()` are 
   Cross-checked with HackRF captures + DSD-FME.
 - Up to 64 keys of four kinds live in the OpenTYT key store in SPI flash, each with an editable on-air key ID and a
   name; they survive reboots and firmware flashes (not a swap back to stock: enter them again there). Loaded with
-  `aes_key_tool.py`, the GUI or the radio's Crypto menu (see "Keys").
+  `aes_key_tool.py`, the GUI or the radio's Crypto menu (see "Keys"). The key store's CPS commands (0xC0..0xC4)
+  and the GUI's Keys tab (read, write, reveal) work on the radio.
+- The codeplug: `tools/codeplug.py` and the GUI's Codeplug tab read it (a 338-channel codeplug in about 1 s),
+  back it up, and write it back: only the bytes that differ, never calibration or the radio's settings,
+  read back and compared before the radio reboots. A boot-text change and a restore were checked on the radio.
+
+**Not yet checked on the radio:** the GUI's channel editor (CPS 2b). **Open:** a stock TYT does not play
+OpenTYT's TYT EP transmissions (on hold). The full picture, and what comes next, is in
+[docs/STATUS.md](docs/STATUS.md).
 
 ## Upstream / licence
 OpenGD77 by Roger Clark VK3KYY and contributors - see `MDUV380_firmware/tools/license.txt` and upstream headers

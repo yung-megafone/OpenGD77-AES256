@@ -23,8 +23,9 @@ WRAPPED_FILES = [
 ]
 
 THIS_TOOL = [
-    Credit("yung-megafone", "OpenTYT CPS extension (this program); Enhanced Privacy (RC4) voice, per-key ID style, "
-                            "key verify and viewer, key-tool verification, run_loader.py, the key-tool tests"),
+    Credit("yung-megafone", "OpenTYT CPS (this program: codeplug read, edit and write, keys, build and flash); "
+                            "Enhanced Privacy (RC4) voice; the 64-record key store with editable key IDs and its "
+                            "CPS commands; key verification; codeplug.py; run_loader.py; the tool tests"),
 ]
 
 FORK = [

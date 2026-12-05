@@ -70,7 +70,7 @@ def screenshot(win, path, tab=None, settle_ms=600):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="opentyt_cps", description="OpenTYT CPS extension")
+    ap = argparse.ArgumentParser(prog="opentyt_cps", description="OpenTYT CPS")
     ap.add_argument("--simulate", action="store_true", help="start with the simulated radio (no hardware)")
     ap.add_argument("--screenshot", metavar="PNG", help="render the window to a PNG and exit")
     ap.add_argument("--tab", default=None, help="tab to show for --screenshot")

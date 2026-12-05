@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# OpenTYT CPS extension
+# OpenTYT CPS
 
 A desktop app for this repository's radio tooling on the TYT MD-UV390 Plus: read and back up the codeplug and
 browse its channels, zones, contacts and TG lists, load and check encryption keys, check the codec donor, build
