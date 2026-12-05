@@ -696,7 +696,7 @@ static void updateScreen(bool isFirstRun, bool allowedToSpeakUpdate)
 						}
 						else
 						{
-							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, (dmr_aes_slot_alg(tmpChannel.encrypt) == DMR_EP_ALG_ID) ? "Key %u EP" : "Key %u", tmpChannel.encrypt);
+							snprintf(rightSideVar, SCREEN_LINE_BUFFER_SIZE, (dmr_aes_slot_alg(tmpChannel.encrypt) == DMR_EP_ALG_ID) ? "Key %u EP" : ((dmr_aes_slot_alg(tmpChannel.encrypt) == DMR_TYT_BP_ALG_ID) ? "Key %u BP" : "Key %u"), tmpChannel.encrypt);
 						}
 						break;
 					case CH_DETAILS_DMR_FORCE_DMO:

@@ -54,6 +54,7 @@ static const char *creditTexts[] =
 		"Jason VK7ZJA (SK)",
 		"dondch",          // DMRA AES-256 fork: voice RX/TX crypto at the AMBE layer, PI header / Late-Entry interop with stock TYT, encrypted SMS, key store and menu, per-channel encrypt
 		"yung-megafone",   // Enhanced Privacy (RC4) voice, per-key ID style, key verify/view, keyset tools
+		"x27 OpenScanner", // TYT Basic Privacy keystream
 
 #if defined(ENABLE_DUAL_SCREEN)
 		"Eren TA3BZC",   // dual screen / dual watch options

@@ -2525,7 +2525,9 @@ static void hrc6000SendPcOrTgLCHeader(void)
 	// Encrypted call: announce it in the Voice LC header exactly like a stock TYT —
 	// FID = 0x10 (DMRA/Motorola feature set), Service Options bit 0x40 (encryption).
 	// A stock TYT RX (and DSD-FME) needs this to engage decryption with its key.
-	if (dmrAesTxActive())
+	// TYT Basic Privacy sets the same flags (our own BP RX keys off the Privacy bit). Unverified:
+	// what a stock TYT puts in the LC for a BP call.
+	if (dmrAesTxPrivacyActive())
 	{
 		spi_tx[1] = 0x10;            // FID: DMRA / Motorola feature set
 		spi_tx[2] = 0x40;            // SO: encryption
@@ -2541,7 +2543,7 @@ static void hrc6000SendPcOrTgLCHeader(void)
 	spi_tx[11] = 0x00;
 	// The stock TYT hands the chip the 9 LC bytes only and lets it add the check field
 	// (S219.43, 0x0805b05a/0x0805b274: len 9). Do the same on an encrypted call.
-	SPI0WritePageRegByteArray(0x02, 0x00, spi_tx, (dmrAesTxActive() ? 9 : LC_DATA_LENGTH));
+	SPI0WritePageRegByteArray(0x02, 0x00, spi_tx, (dmrAesTxPrivacyActive() ? 9 : LC_DATA_LENGTH));
 }
 
 #if defined(ENABLE_DMR_DATA)
@@ -2769,7 +2771,7 @@ static void hrc6000EncodeNextBlock(void)
 // clear silence there is decrypted into noise by the receiver.
 static bool hrc6000AesTxTailActive(void)
 {
-	return (dmrAesTxActive() && (settingsUsbMode != USB_MODE_HOTSPOT) &&
+	return (dmrAesTxPrivacyActive() && (settingsUsbMode != USB_MODE_HOTSPOT) &&
 			((slotState == DMR_STATE_TX_1) || (slotState == DMR_STATE_TX_2)));
 }
 

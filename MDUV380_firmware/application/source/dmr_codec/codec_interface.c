@@ -45,6 +45,7 @@ static uint16_t bitbuffer_encode[72];
 void codecDecode(uint8_t *indata_ptr, int numbBlocks)
 {
 	uint16_t bitbuffer_decode[49];
+	uint8_t rawFrame[9];
 
 
 	register int r0 asm ("r0") __attribute__((unused));
@@ -55,7 +56,11 @@ void codecDecode(uint8_t *indata_ptr, int numbBlocks)
 
     for (int idx = 0; idx < numbBlocks; idx++)
     {
-		initFrame(indata_ptr, bitbuffer_decode);
+		// TYT Basic Privacy: descramble the raw codeword before FEC decode (no-op unless a BP
+		// stream is active). Work on a copy: the caller's buffer is the chip's frame buffer.
+		memcpy(rawFrame, indata_ptr, 9);
+		dmrAesRxRawFrame(rawFrame, idx);
+		initFrame(rawFrame, bitbuffer_decode);
 		indata_ptr += 9;
 
 		// AES: decrypt the 49 decoded AMBE voice bits in place (no-op unless
@@ -213,4 +218,7 @@ void codecEncodeBlock(uint8_t *outdata_ptr)
 			outdata_ptr[i >> 3] |= 128 >> (i & 7);
 		}
 	}
+
+	// TYT Basic Privacy: scramble the packed raw codeword (no-op unless a BP call is active).
+	dmrAesTxRawFrame(outdata_ptr);
 }

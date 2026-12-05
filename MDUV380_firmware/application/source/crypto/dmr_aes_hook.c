@@ -1,6 +1,7 @@
 #include "crypto/dmr_aes_hook.h"
 #include "crypto/dmr_aes.h"
 #include "crypto/dmr_ep.h"
+#include "crypto/tyt_bp.h"
 #include "functions/codeplug.h"
 #include "hardware/SPI_Flash.h"
 #include <stddef.h>
@@ -47,6 +48,9 @@
  * fork reads it back, so any unused value works; change it here if/when stock's is known. The
  * 5-byte key sits in bytes 0..4 of the 32-byte key field (rest zero) and is wrapped like AES. */
 #define STOCK_KEY_TYPE_EP_RC4  0x21
+/* TYT Basic Privacy (16-bit) entry type. PLACEHOLDER, like EP's above: our value, not (yet) the one
+ * stock uses. The 2 key bytes (high byte first) sit in bytes 0..1 of the key field, wrapped like AES. */
+#define STOCK_KEY_TYPE_TYT_BP  0x0B
 /* Per-key wire key-ID style lives in the entry's trailing pad, beside its key (the key table is proven
  * writable; the OpenGD77 custom-data block is size-locked and space-limited). Two bytes: a marker and the
  * style. Anything else there (a stock-programmed entry leaves zeros / 0xFF) reads as AUTO. */
@@ -114,6 +118,15 @@ static uint32_t      s_txNextMi DMR_AES_CCM;   /* LFSR-advanced MI for the next 
 static uint8_t       s_txFrag[7][3] DMR_AES_CCM; /* Late-Entry MI fragment nibbles for the call (vc 1..6, cw 0..2) */
 static uint8_t       s_rxEpKs[DMR_EP_SF_KS_BYTES] DMR_AES_CCM; /* Enhanced Privacy: RC4 keystream of the current RX superframe */
 static uint8_t       s_txEpKs[DMR_EP_SF_KS_BYTES] DMR_AES_CCM; /* Enhanced Privacy: RC4 keystream of the current TX superframe */
+/* TYT Basic Privacy. No PI header and no MI, so it runs beside the AES/EP state rather than in it:
+ * s_rxActive / s_txActive stay 0 on a BP call, which keeps the PI header, late-entry MI and burst-F
+ * EMB machinery (all keyed off them) out of it. The cipher works on the RAW codeword, not the
+ * decoded 49 bits: see dmrAesRxRawFrame / dmrAesTxRawFrame. */
+static int           s_rxBp DMR_AES_CCM;          /* 1 = the current RX stream is TYT BP with a loaded key */
+static uint16_t      s_rxBpGamma DMR_AES_CCM;
+static int           s_txBp DMR_AES_CCM;          /* 1 = the current TX call is TYT BP */
+static uint16_t      s_txBpGamma DMR_AES_CCM;
+static uint32_t      s_txBpCnt DMR_AES_CCM;       /* encoded codewords this call (burst position = cnt % 3) */
 
 /* Per-superframe RX setup for the active (or predicted) algorithm. Reads s_rx.mi (the MI of the
  * superframe being ENTERED) and sets s_rxNextMi (the next superframe's MI, which the Late-Entry
@@ -308,6 +321,9 @@ void dmrAesInit(void)
     s_rxLastPiMi = s_rxStaleMi = 0;
     s_rxLastPiValid = s_rxStaleValid = 0;
     s_rxLcSeen = s_rxLcPrivacy = 0;
+    s_rxBp = s_txBp = 0;
+    s_rxBpGamma = s_txBpGamma = 0;
+    s_txBpCnt = 0;
     s_txPiMi = 0;
     s_txKeyId = 0;
     s_txFrameCnt = 0;
@@ -376,6 +392,7 @@ static void stockDefaultName(uint8_t keyId, uint8_t *name32)
 #define KEYKIND_NONE 0
 #define KEYKIND_AES  1
 #define KEYKIND_EP   2
+#define KEYKIND_BP   3
 static uint8_t s_readTx DMR_AES_CCM;      /* TX flag found by the last stockKeyRead */
 static uint8_t s_readStyle DMR_AES_CCM;   /* style found by the last stockKeyRead */
 static int stockKeyRead(uint8_t keyId, uint8_t *keyOut)
@@ -389,6 +406,7 @@ static int stockKeyRead(uint8_t keyId, uint8_t *keyOut)
     if ((e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256) ||
         (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256B)) { kind = KEYKIND_AES; }
     else if (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_EP_RC4) { kind = KEYKIND_EP; }
+    else if (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_TYT_BP) { kind = KEYKIND_BP; }
     else { return KEYKIND_NONE; }
     stockUnwrapKey(e + STOCK_KEY_KEY_OFF, keyOut);
     return stockKeyIsPresent(keyOut) ? kind : KEYKIND_NONE;
@@ -404,7 +422,8 @@ static int stockKeyWrite(uint8_t keyId, const uint8_t *key32, uint8_t type)
     if (!SPI_Flash_read(stockKeyEntryAddr(keyId), e, STOCK_KEY_ENTRY_LEN)) { return 0; }
     haveName = ((e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256) ||
                 (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_AES256B) ||
-                (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_EP_RC4)) &&
+                (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_EP_RC4) ||
+                (e[STOCK_KEY_TYPE_OFF] == STOCK_KEY_TYPE_TYT_BP)) &&
                (e[STOCK_KEY_NAME_OFF] != 0x00) && (e[STOCK_KEY_NAME_OFF] != 0xFF);
     memcpy(name, e + STOCK_KEY_NAME_OFF, 32);
     uint8_t styleMark = e[STOCK_KEY_STYLE_OFF], styleVal = e[STOCK_KEY_STYLE_OFF + 1], txFlag = e[STOCK_KEY_TX_OFF];   /* a key change keeps its style */
@@ -429,6 +448,12 @@ void dmrAesSetKeyRam(uint8_t keyId, const uint8_t *key32)
 void dmrAesSetKeyRamEp(uint8_t keyId, const uint8_t *key5)
 {
     dmr_aes_set_key_ep(keyId, key5);
+    s_keysLoaded = 1;
+}
+
+void dmrAesSetKeyRamBp(uint8_t keyId, const uint8_t *key2)
+{
+    dmr_aes_set_key_bp(keyId, key2);
     s_keysLoaded = 1;
 }
 
@@ -457,6 +482,7 @@ void dmrAesLoadKeys(void)
         if (s_readTx) { flaggedTx = id; }
         if (kind == KEYKIND_AES)     { dmr_aes_set_key(id, key); }
         else if (kind == KEYKIND_EP) { dmr_aes_set_key_ep(id, key); }   /* key[0..4] */
+        else if (kind == KEYKIND_BP) { dmr_aes_set_key_bp(id, key); }   /* key[0..1] */
     }
     if (flaggedTx) { s_txKeyId = flaggedTx; }
 }
@@ -516,6 +542,21 @@ int dmrAesStoreKeyEp(uint8_t keyId, const uint8_t *key5)
     memset(key32, 0, sizeof key32);
     memcpy(key32, key5, DMR_EP_KEY_BYTES);
     int ok = stockKeyWrite(keyId, key32, STOCK_KEY_TYPE_EP_RC4);
+    memset(key32, 0, sizeof key32);
+    dmrAesLoadKeys();
+    return ok;
+}
+
+/* Store a TYT Basic Privacy key: 2 bytes (high byte first) zero-padded to the 32-byte key field,
+ * wrapped like an AES key, entry type STOCK_KEY_TYPE_TYT_BP. Overwrites whatever the slot held.
+ * A key of 0000 reads back as an empty slot (stockKeyIsPresent), so it cannot be stored. */
+int dmrAesStoreKeyBp(uint8_t keyId, const uint8_t *key2)
+{
+    uint8_t key32[32];
+    if ((keyId < STOCK_KEY_MIN_ID) || (keyId > STOCK_KEY_MAX_ID)) { return 0; }
+    memset(key32, 0, sizeof key32);
+    memcpy(key32, key2, TYT_BP_KEY_BYTES);
+    int ok = stockKeyWrite(keyId, key32, STOCK_KEY_TYPE_TYT_BP);
     memset(key32, 0, sizeof key32);
     dmrAesLoadKeys();
     return ok;
@@ -610,7 +651,7 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7])
     int kind = stockKeyRead(keyId, key);
     if (kind != KEYKIND_NONE)
     {
-        uint16_t c = keyCheck16(key, (kind == KEYKIND_EP) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
+        uint16_t c = keyCheck16(key, (kind == KEYKIND_EP) ? DMR_EP_KEY_BYTES : ((kind == KEYKIND_BP) ? TYT_BP_KEY_BYTES : DMR_AES_KEY_BYTES));
         out[0] = (uint8_t)kind; out[1] = (uint8_t)(c >> 8); out[2] = (uint8_t)c;
     }
     memset(key, 0, sizeof key);
@@ -622,6 +663,17 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7])
     {
         uint16_t c = keyCheck16(p, (out[3] == KEYKIND_EP) ? DMR_EP_KEY_BYTES : DMR_AES_KEY_BYTES);
         out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
+    }
+    else
+    {
+        int32_t bp = dmr_aes_bp_key(keyId);
+        if (bp >= 0)
+        {
+            uint8_t k2[2] = { (uint8_t)(bp >> 8), (uint8_t)bp };
+            uint16_t c = keyCheck16(k2, TYT_BP_KEY_BYTES);
+            out[3] = KEYKIND_BP; out[4] = (uint8_t)(c >> 8); out[5] = (uint8_t)c;
+            memset(k2, 0, sizeof k2);
+        }
     }
     out[6] = dmrAesKeyStyle(keyId);
 }
@@ -679,6 +731,7 @@ void dmrAesRxPI(const uint8_t *pi, int len)
             s_rxActive = (dmr_aes_rx_init(&s_rx, &p) == 0);  /* load key for keyId + seed MI */
             if (s_rxActive)
             {
+                s_rxBp = 0;            /* a real PI header: this stream is AES/EP, not BP */
                 s_rxInitMi = p.mi;
                 s_rxKeyId = p.key_id;  /* remember for late-entry bootstrap of a later rapid call */
                 s_rxPiSeeded = 1;      /* chip PI-LC seed: a normal call -> pure self-advance, stable */
@@ -717,6 +770,17 @@ void dmrAesRxPI(const uint8_t *pi, int len)
         int privacy = ((pi[2] & 0x40) != 0);
         s_rxLcSeen = 1;
         s_rxLcPrivacy = privacy;
+        /* TYT Basic Privacy carries no PI header and no MI: the LC's Privacy bit and the channel's
+         * key are all there is to go on. An encrypted stream on a channel whose key slot holds a BP
+         * key is taken as BP; a clear LC drops it. (Unverified against a stock TYT: whether it sets
+         * the Privacy bit for BP at all. If it does not, BP RX needs another trigger.) */
+        if (!privacy) { s_rxBp = 0; }
+        else if (!s_rxActive)
+        {
+            int32_t bp = dmr_aes_bp_key(dmrAesRxKeyHint());
+            s_rxBp = (bp >= 0);
+            if (s_rxBp) { s_rxBpGamma = tyt_bp_gamma((uint16_t)bp); }
+        }
         if (s_rxActive && !s_rxPiSeeded && !privacy)
         {
             /* Bootstrapped from the voice bits, but the stream's own LC says clear: a chance
@@ -789,7 +853,11 @@ void dmrAesRxBurst(int seq)
 #ifdef DMR_AES_DIAG_RX
         s_rxdLe[leok ? 0 : 1]++;
 #endif
-        if (!s_rxActive)
+        if (s_rxBp)
+        {
+            /* TYT Basic Privacy: no MI chain to follow or bootstrap. */
+        }
+        else if (!s_rxActive)
         {
             /* BOOTSTRAP a call the chip surfaced no PI header for (a rapid re-PTT after the
              * previous call, or one joined late: the preamble was missed). When the stream's own
@@ -893,7 +961,7 @@ void dmrAesRxCodecFrame(uint16_t *b49, int idxInBurst)
     {
         /* The stream's LC says encrypted but we have no keystream yet (PI header missed,
          * late entry not decoded): play silence, not the ciphertext as noise. */
-        if (!s_rxActive && s_rxLcSeen && s_rxLcPrivacy) { dmr_ambe_set_silence(b49); }
+        if (!s_rxActive && !s_rxBp && s_rxLcSeen && s_rxLcPrivacy) { dmr_ambe_set_silence(b49); }
         return;
     }
 #ifdef DMR_AES_DIAG_RX
@@ -909,6 +977,18 @@ void dmrAesRxCodecFrame(uint16_t *b49, int idxInBurst)
     }
     dmr_aes_voice_frame(&s_rx, b49, s_rxBurstBase + (size_t)idxInBurst * 56);
 }
+/* The standard DMR AMBE silence codeword (each third of HR-C6000.c's SILENCE_AUDIO). */
+static const uint8_t s_ambeSilence9[TYT_BP_FRAME_BYTES] = { 0xB9, 0xE8, 0x81, 0x52, 0x61, 0x73, 0x00, 0x2A, 0x6B };
+/* TYT Basic Privacy RX: XOR one raw 9-byte codeword (before FEC decode) in place. Called from
+ * codecDecode for every codeword it decodes, ahead of dmrAesRxCodecFrame. Clear silence (what
+ * HR-C6000.c inserts on a lost or abnormal frame) is left alone, as is everything when no BP
+ * stream is active (voice prompts go through codecDecode too). */
+void dmrAesRxRawFrame(uint8_t *frame9, int idxInBurst)
+{
+    if (!s_rxBp) { return; }
+    if (memcmp(frame9, s_ambeSilence9, TYT_BP_FRAME_BYTES) == 0) { return; }
+    tyt_bp_frame(frame9, s_rxBpGamma, idxInBurst);
+}
 /* Call boundary (CRC-valid Terminator, or the next call's Voice LC Header). Also drop the
  * late-entry fragments and the superframe position: otherwise the next call's first burst
  * reads as a superframe wrap and decodes the PREVIOUS call's last late entry, which matches
@@ -920,6 +1000,8 @@ void dmrAesRxEnd(void)
     s_rxLastSeq = -1;
     memset(s_rxFrag, 0, sizeof s_rxFrag);
     memset(s_rxEpKs, 0, sizeof s_rxEpKs);   /* don't leave a superframe of keystream behind */
+    s_rxBp = 0;
+    s_rxBpGamma = 0;
     s_rxLcSeen = 0;      /* the next stream's LC decides for the next stream */
     s_rxLcPrivacy = 0;
     /* The PI the chip handed us during this stream is now stale (see dmrAesRxPI). Only the
@@ -946,6 +1028,12 @@ void dmrAesTxStart(uint8_t keyId, uint32_t miSeed)
     /* The slot decides the algorithm: an AES key slot sends DMRA AES-256, an Enhanced Privacy key
      * slot sends Motorola EP (RC4). An empty slot yields alg 0 -> clear TX, as before. */
     uint8_t alg = (keyId != 0) ? dmr_aes_slot_alg(keyId) : 0;
+    /* A TYT Basic Privacy slot sends BP: no PI header, MI or late entry, so s_txActive stays 0. */
+    int32_t bp = (alg == DMR_TYT_BP_ALG_ID) ? dmr_aes_bp_key(keyId) : -1;
+    s_txBp = (bp >= 0);
+    s_txBpGamma = s_txBp ? tyt_bp_gamma((uint16_t)bp) : 0;
+    s_txBpCnt = 0;
+    if (s_txBp) { alg = 0; }
     s_txActive = (alg != 0) && (dmr_aes_tx_init(&s_tx, alg, keyId, miSeed) == 0); /* sets s_tx.mi = miSeed */
     s_txStyle = dmrAesKeyStyle(keyId);   /* RAM copy: this runs in the ISR */
     memset(s_txEpKs, 0, sizeof s_txEpKs);
@@ -1040,6 +1128,18 @@ void dmrAesTxStuffMI(uint16_t *b72)
 /* The old 27-byte FEC-octet TX crypt is gone — encryption is at the codec layer above. */
 void dmrAesTxVoice(uint8_t *ambe, int seq) { (void)ambe; (void)seq; }
 int  dmrAesTxActive(void) { return s_txActive; }
+/* Any encrypted TX, TYT Basic Privacy included: what the Voice LC's Privacy flags and the
+ * encrypted call tail follow. dmrAesTxActive() (AES/EP only) drives the PI header machinery. */
+int  dmrAesTxPrivacyActive(void) { return s_txActive || s_txBp; }
+/* TYT Basic Privacy TX: XOR one encoded raw 9-byte codeword in place, after codecEncodeBlock packs
+ * it. Every codeword is scrambled, silence included; encode order is transmit order, so a call-long
+ * counter gives the codeword's position in its burst. */
+void dmrAesTxRawFrame(uint8_t *frame9)
+{
+    if (!s_txBp) { return; }
+    tyt_bp_frame(frame9, s_txBpGamma, (int)(s_txBpCnt % 3));
+    s_txBpCnt++;
+}
 void dmrAesTxEnd(void)
 {
     if (s_txActive)
@@ -1049,6 +1149,8 @@ void dmrAesTxEnd(void)
         s_rxStaleValid = 1;
     }
     s_txActive = 0;
+    s_txBp = 0;
+    s_txBpGamma = 0;
     memset(s_txEpKs, 0, sizeof s_txEpKs);   /* don't leave a superframe of keystream behind */
 }
 

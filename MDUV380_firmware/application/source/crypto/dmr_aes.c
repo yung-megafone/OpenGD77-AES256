@@ -122,6 +122,9 @@ static uint8_t  s_have[DMR_AES_MAX_KEYS] DMR_AES_CCM;
 /* Enhanced Privacy (RC4, 40-bit) keys: parallel store, same slot numbering. */
 static uint8_t  s_epKeys[DMR_AES_MAX_KEYS][DMR_EP_KEY_BYTES] DMR_AES_CCM;
 static uint8_t  s_haveEp[DMR_AES_MAX_KEYS] DMR_AES_CCM;
+/* TYT Basic Privacy (16-bit) keys: a third parallel store, same slot numbering. */
+static uint16_t s_bpKeys[DMR_AES_MAX_KEYS] DMR_AES_CCM;
+static uint8_t  s_haveBp[DMR_AES_MAX_KEYS] DMR_AES_CCM;
 
 int dmr_aes_set_key(uint8_t slot, const uint8_t key[DMR_AES_KEY_BYTES]) {
     if (slot >= DMR_AES_MAX_KEYS) return -1;
@@ -131,15 +134,26 @@ int dmr_aes_set_key_ep(uint8_t slot, const uint8_t key5[DMR_EP_KEY_BYTES]) {
     if (slot >= DMR_AES_MAX_KEYS) return -1;
     memcpy(s_epKeys[slot], key5, DMR_EP_KEY_BYTES); s_haveEp[slot]=1; return 0;
 }
+int dmr_aes_set_key_bp(uint8_t slot, const uint8_t key2[2]) {
+    if (slot >= DMR_AES_MAX_KEYS) return -1;
+    s_bpKeys[slot] = (uint16_t)((key2[0] << 8) | key2[1]); s_haveBp[slot]=1; return 0;
+}
+int32_t dmr_aes_bp_key(uint8_t key_id) {
+    if ((key_id & 0xF0u) == 0xF0u) key_id &= 0x0Fu;
+    if (key_id >= DMR_AES_MAX_KEYS || !s_haveBp[key_id]) return -1;
+    return s_bpKeys[key_id];
+}
 void dmr_aes_clear_keys(void) {
     memset(s_keys,0,sizeof s_keys); memset(s_have,0,sizeof s_have);
     memset(s_epKeys,0,sizeof s_epKeys); memset(s_haveEp,0,sizeof s_haveEp);
+    memset(s_bpKeys,0,sizeof s_bpKeys); memset(s_haveBp,0,sizeof s_haveBp);
 }
 uint8_t dmr_aes_slot_alg(uint8_t key_id) {
     if ((key_id & 0xF0u) == 0xF0u) key_id &= 0x0Fu;
     if (key_id >= DMR_AES_MAX_KEYS) return 0;
     if (s_have[key_id])   return DMR_ALG_AES256;
     if (s_haveEp[key_id]) return DMR_EP_ALG_ID;
+    if (s_haveBp[key_id]) return DMR_TYT_BP_ALG_ID;
     return 0;
 }
 

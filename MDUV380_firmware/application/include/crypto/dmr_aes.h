@@ -65,8 +65,15 @@ int  dmr_aes_first_keyid(void);
  * separate store: a slot holds an AES key OR an EP key, never both (the key table's type field
  * decides). Cipher core: dmr_ep.h. */
 int  dmr_aes_set_key_ep(uint8_t slot, const uint8_t key5[5]);
+/* TYT Basic Privacy (16-bit) keys: a third parallel store, same slot numbering. Cipher core:
+ * tyt_bp.h. DMR_TYT_BP_ALG_ID is an INTERNAL marker for dmr_aes_slot_alg(): TYT BP has no PI
+ * header, so it never goes on the air and must not collide with a real PI alg id. */
+#define DMR_TYT_BP_ALG_ID 0x0B
+int  dmr_aes_set_key_bp(uint8_t slot, const uint8_t key2[2]);
+/* The slot's BP key as a number (key2[0] high byte), or -1 if the slot holds no BP key. */
+int32_t dmr_aes_bp_key(uint8_t key_id);
 /* Algorithm class of the key loaded in a slot (a 0xF0|id wire id is accepted):
- * DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), or 0 if the slot is empty. */
+ * DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_TYT_BP_ALG_ID, or 0 if the slot is empty. */
 uint8_t dmr_aes_slot_alg(uint8_t key_id);
 
 /* ---- PI header ---------------------------------------------------------- */

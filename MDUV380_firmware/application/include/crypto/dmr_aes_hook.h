@@ -11,6 +11,9 @@ int  dmrAesStoreKey(uint8_t keyId, const uint8_t *key32);
  * the same flash table (the entry's type field says which kind a slot holds). See dmr_ep.h. */
 void dmrAesSetKeyRamEp(uint8_t keyId, const uint8_t *key5); /* RAM-only key load (bench) */
 int  dmrAesStoreKeyEp(uint8_t keyId, const uint8_t *key5);  /* persistent; UI/main-loop context only */
+/* TYT Basic Privacy keys: 2 bytes, high byte first (the 4 hex digits as typed). See tyt_bp.h. */
+void dmrAesSetKeyRamBp(uint8_t keyId, const uint8_t *key2); /* RAM-only key load (bench) */
+int  dmrAesStoreKeyBp(uint8_t keyId, const uint8_t *key2);  /* persistent; UI/main-loop context only */
 /* TX key selection: 0 = encrypted TX disabled, otherwise the keyId to transmit with. */
 uint8_t dmrAesTxKeyId(void);
 int     dmrAesSetTxKeyId(uint8_t keyId);
@@ -18,7 +21,7 @@ int     dmrAesSetTxKeyId(uint8_t keyId);
  * that use osDelay, so they must NOT run from the CPS critical section). */
 int      dmrAesEnsureCustomDataRegion(void); /* write the "OpenGD77" magic on a blank custom-data region */
 int      dmrAesClearKey(uint8_t keyId);      /* clear the stored key for keyId */
-/* Key check for the host loader (CPS 0x8D): out[0]=kind in flash (0 none,1 AES,2 EP), out[1..2]=check of
+/* Key check for the host loader (CPS 0x8D): out[0]=kind in flash (0 none,1 AES,2 EP,3 TYT BP), out[1..2]=check of
  * the flash copy, out[3]=kind in RAM, out[4..5]=check of the RAM copy, out[6]=key-ID style in use. A check is the low 16 bits of the
  * CRC-32 of the key bytes (32 for AES, 5 for EP), big-endian; 0 when the kind is 0. Never returns key bytes. */
 void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
@@ -31,8 +34,8 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
 #define DMR_KEY_VIEW 1
 #endif
 #if DMR_KEY_VIEW
-/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5). Returns 0 = empty,
- * 1 = AES-256, 2 = EP. The caller must wipe key[] after use. */
+/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5, a TYT BP key the
+ * first 2). Returns 0 = empty, 1 = AES-256, 2 = EP, 3 = TYT BP. The caller must wipe key[] after use. */
 int dmrAesViewKey(uint8_t keyId, uint8_t key[32]);
 #endif
 /* Per-key wire key-ID style (DMR_KEYID_STYLE_*, see crypto/dmr_aes.h). Stored in the AESK block, so it
@@ -51,6 +54,12 @@ uint8_t dmrAesRxKeyHint(void);  /* key id to try first on a late-entry bootstrap
                                  * key, else the global TX key), 0 = none; defined in HR-C6000.c, weak
                                  * default in the hook returns 0 */
 void dmrAesRxCodecFrame(uint16_t *b49, int idxInBurst); /* per decoded AMBE frame (idx 0..2) */
+/* TYT Basic Privacy works on the RAW 9-byte codeword (before FEC decode / after FEC encode).
+ * RX: called before the codeword is decoded (clear AMBE silence is left alone). TX: called after
+ * the codeword is packed. */
+void dmrAesRxRawFrame(uint8_t *frame9, int idxInBurst);
+void dmrAesTxRawFrame(uint8_t *frame9);
+int  dmrAesTxPrivacyActive(void);                  /* any encrypted TX, TYT BP included */
 void dmrAesRxEnd(void);
 /* TX */
 void dmrAesTxStart(uint8_t keyId, uint32_t miSeed);
