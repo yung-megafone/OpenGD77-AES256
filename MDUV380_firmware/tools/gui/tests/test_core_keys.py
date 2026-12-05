@@ -139,3 +139,15 @@ def test_generate_key_per_algorithm():
     assert len(a) == 64 and a != b and keys.key_error(a, keys.KIND_AES) is None
     e = keys.generate_key(keys.KIND_EP)
     assert len(e) == 10 and keys.key_error(e, keys.KIND_EP) is None
+
+
+def test_tyt_ep_key(service, radio, logged):
+    key = "0011223344556677" "8899aabbccddeeff"
+    res = service.write_key(3, key, keys.KIND_TYT_EP)
+    assert res.ok and radio.flash[3] == (keys.KIND_TYT_EP, bytes.fromhex(key))
+    assert service.read_all()[2].kind_flash == keys.KIND_TYT_EP
+    assert keys.key_error("ab" * 16, keys.KIND_TYT_EP) is None
+    assert "32 hex chars" in keys.key_error("ab" * 15, keys.KIND_TYT_EP)
+    assert len(keys.generate_key(keys.KIND_TYT_EP)) == 32
+    assert any("--tyt-ep-key <32 hex chars hidden>" in t for _, t in logged)
+    assert service.reveal(3).key == bytes.fromhex(key)

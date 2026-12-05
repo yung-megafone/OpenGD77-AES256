@@ -56,8 +56,11 @@ sticker** on its battery side: 5 W and older 10 W MD-UV380/390 radios take OpenG
   indicator carried in the PI header and in-band (late entry), and the call announced in the voice LC and the
   late-entry single block.
 - **Enhanced Privacy (RC4, 40-bit keys)** voice, transmit and receive: MotoTRBO EP, which is the same scheme
-  as the stock TYT firmware's **Universal RC4** (the two interoperate). TYT's own "TYT EP" mode is a different
-  scheme with a 128-bit key (32 hex characters) and is not supported yet.
+  as the stock TYT firmware's **Universal RC4** (the two interoperate).
+- **TYT EP**, the stock TYT firmware's own "Enhanced" mode (128-bit key, 32 hex): **scrambling, not encryption**
+  (one fixed 49-bit mask for every frame), keyed by the channel as on a stock TYT. **Work in progress:** OpenTYT
+  receives a stock TYT's TYT EP calls, but a stock TYT does not yet play OpenTYT's. See
+  [BUILD.md, "Keys"](BUILD.md#keys).
 - **15 key slots** in the stock TYT key table: keys survive reboots, firmware flashes and a swap back to stock
   firmware. Load them over USB with verification (`aes_key_tool.py` or the app), or on the radio.
 - **Per-channel keys:** each channel transmits with its own key, the global TX key, or in clear.

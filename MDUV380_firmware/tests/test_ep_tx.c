@@ -14,7 +14,7 @@
  *
  * Build: gcc -O2 -Wall -Itests/stubs -Iapplication/include -o /tmp/test_ep_tx tests/test_ep_tx.c \
  *          application/source/crypto/dmr_aes_hook.c application/source/crypto/dmr_aes.c \
- *          application/source/crypto/dmr_ep.c
+ *          application/source/crypto/dmr_ep.c application/source/crypto/dmr_tyt_ep.c
  */
 #include <stdio.h>
 #include <stdlib.h>

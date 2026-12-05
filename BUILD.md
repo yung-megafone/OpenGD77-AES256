@@ -129,6 +129,7 @@ The "about" figures for the three sweep-bench flags were measured on the pre-mer
 | --- | --- | --- | --- |
 | `release` (default) | none | 17,452 | 10,104 |
 | `full` | all four feature flags | 15,556 | 6,920 |
+| `ym` | `ENABLE_TA2TWC_SCREENS`: the TA2TWC screens only, without SMS, the dual screen and fast scan | not measured yet | not measured yet |
 | `dev-sweep` | `ENABLE_SPECTRUM ENABLE_FAST_SCAN ENABLE_KEY_INJECTION` | 16,956 | 10,104 |
 | `dev-prof` | `ENABLE_SPECTRUM ENABLE_SCAN_PROFILER ENABLE_KEY_INJECTION` | 16,628 | 10,104 |
 | `dev-aes` | `DMR_AES_DIAG_RX ENABLE_KEY_INJECTION` | 17,284 | 9,476 |
@@ -185,7 +186,8 @@ The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, th
 of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
 with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
 stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
-contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, ID style, key).
+contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, then the key ID for AES-256
+and ARC4, then the key; see the getting-started guide).
 
 **View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
 Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
@@ -210,10 +212,59 @@ firmware, and tools that read the whole SPI flash (CHIRP) carry them.
 
 **Enhanced Privacy naming.** This firmware's EP is MotoTRBO Enhanced Privacy (RC4, 40-bit key), the same scheme
 the stock TYT firmware calls **Universal RC4**; a stock TYT in Universal RC4 interoperates with it. The stock
-firmware's own **TYT EP** mode is a different scheme with a 128-bit key (16 bytes, 32 hex characters, the
-size of an AES-128 key) and is not implemented. The `0x21` key-table
-type for EP slots is this fork's value; the type stock firmware writes for a Universal RC4 key has not been read
-from a radio yet.
+firmware's own **TYT EP** mode ("Privacy: Enhanced" in TYT's CPS) is a different scheme with a 128-bit key (16 bytes,
+32 hex characters, the size of an AES-128 key); see "TYT EP" below. The `0x21` key-table type for EP slots is this
+fork's value; the type stock firmware writes for a Universal RC4 key has not been read from a radio yet.
+
+**TYT EP (the stock TYT "Enhanced" mode): scrambling, not encryption. Work in progress: receiving from a stock TYT
+works; a stock TYT does not yet play what OpenTYT transmits** (see "Status" at the end of this part). A slot can hold a
+TYT EP key (kind 3; CPS
+`0x8F`, `aes_key_tool.py --tyt-ep-key`, the app, or the radio's Crypto menu). The scheme
+(`application/source/crypto/dmr_tyt_ep.c`, after dsd-fme's `crypt-tyt.c`):
+
+- The 16 key bytes are **reversed** and AES-128-encrypted once under a fixed key that is the same in every TYT radio
+  (`6e028d8acaeb9bbe4272fb82645631fa`). The first 49 bits of the result are the **mask**.
+- Every voice frame's 49 AMBE+2 parameter bits are XORed with that same mask: no IV, no counter. On receive, frames
+  that arrive as the silence vector or with bits 24..43 zero are left alone (dsd-fme's rules); transmit scrambles
+  every frame.
+- **On the air** a stock TYT EP call is a plain voice call: LC `FLCO=0x00 FID=0x00 SVC=0x00` (no Privacy bit), no PI
+  header and no late-entry MI. Its burst-F embedded signalling depends on the Privacy No., not the key: dsd-fme reads
+  its first 11 bits as a DMRA single block (`0x78D` for Privacy No. 1, `0x4AF` for No. 8), but the other 21 of its 32
+  bits are not the standard single-block coding (raw `D637BB7D` for No. 8). OpenTYT sends the standard coding of
+  algorithm 5 / key `0xF0|slot`, which is **not** what stock sends. Nothing on the air names TYT EP, so a slot's
+  algorithm is the internal `DMR_ALG_TYT_EP` (`0xE1`), never read from the air, and the AES path never engages on
+  these calls (it needs the Privacy bit).
+- **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Key slot,
+  or the global TX key on Inherit) is a TYT EP key, every voice call on that channel that is not a signalled AES/EP
+  call is descrambled. A clear call on such a channel comes out garbled, as on a stock radio with privacy on.
+- **It is weak.** The 128-bit key only selects a 49-bit mask, and the AES key that does it is public, so whoever
+  recovers the mask (from one frame of known speech, or statistically, since every frame reuses it) hears every
+  past and future call on that key. Recorded calls replay. Use AES-256 for anything that needs to stay private.
+- `tools/tyt_ep_keystream.py <32 hex>` prints a key's mask, for comparing with captures.
+- `tools/tyt_ep_capture_check.py <capture or folder>` tells from the voice which key a recording was really
+  scrambled with (I/Q, 48 kHz FM audio or a dsd-fme log), and prints the signalling dsd-fme read. How to record
+  and document captures: [captures/README.md](captures/README.md).
+
+**Status (2026-12-04).**
+
+- **Verified:** the mask, against stock captures with three keys (`00..01` and two mixed keys, which settles the byte
+  order), by ciphertext XOR plaintext and by the descrambled audio. OpenTYT **receives** a stock TYT's TYT EP calls.
+  OpenTYT's transmitted voice is scrambled exactly as stock's (same mask, frame for frame), and its call tail is
+  scrambled too.
+- **Not working: transmitting to a stock TYT.** A stock radio (D219.074) on the same channel, key and Privacy No. shows
+  OpenTYT's TYT EP call but plays no audio. It plays OpenTYT's clear calls, and its EP (RC4) calls as Universal RC4.
+  An SDS100 on OpenScanner with the key descrambles OpenTYT's TYT EP calls. Compared with stock's own TYT EP calls
+  in I/Q captures ([`captures/tyt-ep/`](captures/tyt-ep/README.md)), OpenTYT matches: the same header bursts (no PI header from either), burst
+  sequence, embedded LC and checksum, burst F (`D637BA7D` on D219.074, the same for every key; tested with
+  `TYT_EP_TX_SB_RAW`), and voice scrambled with the same mask. Only the source ID and the speech differ.
+  Untested: whether this stock receiver plays a TYT EP call from another stock radio at all, which would separate
+  an OpenTYT problem from the receiver's setup. On hold (2026-12-04). Until it is fixed, do not rely on TYT EP to
+  reach stock radios.
+- **Test-only build options** used for this (never for real use): `TYT_EP_TX_SB=<11-bit>` and `TYT_EP_TX_SB_RAW=<32-bit>`
+  set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
+  the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
+- **Also open:** the burst-F pattern for each Privacy No., whether stock sends silence frames in the clear, data/SMS
+  (TYT EP slots send SMS in clear), and the key-table type byte stock writes for a TYT EP key (`0xE1` is a placeholder).
 
 **A key's slot number is its key ID on the air.** The PI header and late-entry block carry the slot number, and the
 receiver loads that slot (`ctx_load_key`), accepting the plain and the `0xF_` form. A shared key must be in the same
@@ -223,23 +274,25 @@ slot on every radio.
 accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
 tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
 
-**Which key a channel transmits with.** Each DMR channel has an **Encrypt TX** setting (Menu > Channel details):
+**Which key a channel transmits with.** Each DMR channel has a **Key** setting (Menu > Channel details; the codeplug
+channel's `encrypt` byte). A change there is written to the codeplug on a plain Green (that byte only, into the stored
+channel), unlike the menu's other fields, which need SK2 + Green to be saved:
 
-| Encrypt TX | The channel transmits with |
+| Key | The channel transmits with |
 |---|---|
 | Inherit (default) | the **global TX key** |
-| Key 1..15 | that key slot, whatever the global TX key is |
+| 1..15 | that key slot, whatever the global TX key is |
 | Off | nothing: always clear |
 
 The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Options > Crypto > Global TX key, or with
 "Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
 but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
-different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Encrypt TX set to its slot.
+different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Key set to its slot.
 Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
 and when it joins a call part-way through it tries the channel's own TX key first.
 
 Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
-the same codeplug byte), so it always inherits; Encrypt TX shows N/A there and on analog channels and the VFO. A
+the same codeplug byte), so it always inherits; Key shows N/A there and on analog channels and the VFO. A
 channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
 table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
 the radio's Crypto Keys menu shows it too.
@@ -252,8 +305,11 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | --- | --- |
 | `gui/run_gui.py` | The OpenTYT CPS extension: keys, donor check, build, flash, console (see `gui/README.md`) |
 | `aes_key_tool.py` | Load AES-256 / EP keys with verification, key-ID style, global TX key, `--show`; also a Python library |
-| `aes_channel_key.py` | A channel's Encrypt TX setting (CPS `0x82` set, `0x83` get) |
+| `aes_channel_key.py` | A channel's Key setting (CPS `0x82` set, `0x83` get) |
 | `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
+| `tyt_ep_keystream.py` | Print a TYT EP key's 49-bit mask (for comparing with captures) |
+| `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `captures/README.md`) |
+| `iq_dsp.py` | I/Q recordings: cut to 48 kS/s around the carrier (`narrow`), FM-demodulate for dsd-fme (`fm`) |
 | `verify_codec_donor.py` | Check a codec donor without flashing |
 | `opengd77_stm32_firmware_loader.py` | Upstream DFU loader: codec merge and download (run as a separate program) |
 | `../run_loader.py` | The loader with libusb from libusb-package (for hosts without a system libusb) |
@@ -277,11 +333,17 @@ state at key-up, the SMS receive path (unconfirmed and confirmed delivery, addre
 acknowledgement, the network's short data, and the stock radio's "DMR format" text, from captured PDUs), the
 remote-provisioning crypto against the RFC 4493, SP 800-38B and FIPS-197 vectors and the Python reference, the
 provisioning slave and master through the real SMS reassembler, and the SMS path again with the provisioning
-hooks compiled in (twelve programs).
+hooks compiled in, and TYT EP: its AES-128 against FIPS-197, its mask against dsd-fme, its frame XOR against real
+stock-TYT frames, and its key store, transmit and receive through the hook (seventeen programs).
 
 **Key tool** (the CLI against the simulated radio in `tests/fake_radio.py`; any Python 3):
 ```sh
 cd MDUV380_firmware && python3 tests/test_key_tool.py
+```
+
+**TYT EP capture check** (`tools/tyt_ep_capture_check.py` on synthetic dsd-fme logs; any Python 3):
+```sh
+cd MDUV380_firmware && python3 tests/test_tyt_ep_capture_check.py
 ```
 
 **Desktop app** (core library and the windows, headless):

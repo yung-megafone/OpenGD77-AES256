@@ -1,0 +1,3 @@
+# Recordings and decoder output: never diff or merge as text
+captures/**/*.wav binary
+captures/**/*.sym binary

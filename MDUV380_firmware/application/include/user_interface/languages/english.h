@@ -328,7 +328,7 @@ const stringsTable_t englishLanguage =
 .last_talker				= "Last talker", // MaxLen: 16 (with ':' + .off or 2 digits value + 's')
 .mute					= "Mute", // MaxLen: 16 (with ':' + .on or .off)
 .aes_keys				= "Crypto", // MaxLen: 16
-.encrypt_tx				= "Encrypt TX", // MaxLen: 16
+.encrypt_tx				= "Key", // MaxLen: 16 (the channel's key: TX, and RX for TYT EP and late entry)
 #if defined(ENABLE_DMR_DATA)
 .messages				= "Messages", // MaxLen: 16
 #endif

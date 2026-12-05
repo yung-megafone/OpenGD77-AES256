@@ -1745,6 +1745,18 @@ static void cpsHandleCommand(void)
 				replyLength = 1;
 			}
 			return;
+		case 0x8F: // SUB set TYT "Enhanced Privacy" (TYT EP) key: [2]=keyId, [3..18]=16-byte key (persistent flash store)
+			// The stock TYT firmware's own EP mode (a fixed 49-bit mask, see crypto/dmr_tyt_ep.h), not Motorola EP
+			// (0x87). Same slot table, flash-write constraint and reply rule as 0x80.
+			{
+				TASK_UNLOCK_WRITE();
+				int stored = dmrAesStoreKeyTytEp(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
+				TASK_LOCK_WRITE();
+				usbComSendBuf[0] = stored ? com_requestbuffer[0] : '-';
+				hasToReply = true;
+				replyLength = 1;
+			}
+			return;
 		case 0x8C: // SUB load Enhanced Privacy (RC4) key into RAM only (bench): [2]=keyId, [3..7]=5-byte key
 			dmrAesSetKeyRamEp(com_requestbuffer[2], (uint8_t *)&com_requestbuffer[3]);
 			usbComSendBuf[0] = com_requestbuffer[0];

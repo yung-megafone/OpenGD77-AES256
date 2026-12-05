@@ -1,0 +1,10 @@
+# 00112233445566778899AABBCCDDEEFF: TYT EP, Privacy No. / key slot 8. See ../README.md for the setup common to every folder.
+key           = 00112233445566778899AABBCCDDEEFF
+key_verified  = yes            # confirmed from the voice by tyt_ep_capture_check.py (every recording in this folder)
+
+[TYT-EP_00112233445566778899AABBCCDDEEFF]
+tx_radio      = stock TYT MD-UV390 Plus 10W, firmware D219.074, codeplug V02.39
+privacy       = Enhanced, Privacy No. 8
+source_id     = 420
+burst_f_raw   = D637BA7D
+original      = TYT?MDUV390P_SIMPLEX_EP_*_00112233445566778899AABBCCDDEEFF.wav (2.4 MS/s I/Q, carrier about +200 kHz)

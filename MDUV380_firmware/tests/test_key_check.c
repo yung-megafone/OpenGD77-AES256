@@ -4,7 +4,7 @@
  * Also covers: a wrong key is detected, an empty slot reports kind 0, bad slot ids are rejected, and
  * a store that fails (flash write error) is reported and leaves the slot unchanged.
  * Build: gcc -O2 -Wall -Itests/stubs -Iapplication/include -o /tmp/test_key_check tests/test_key_check.c \
- *          application/source/crypto/dmr_aes_hook.c application/source/crypto/dmr_aes.c application/source/crypto/dmr_ep.c */
+ *          application/source/crypto/dmr_aes_hook.c application/source/crypto/dmr_aes.c application/source/crypto/dmr_ep.c application/source/crypto/dmr_tyt_ep.c */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

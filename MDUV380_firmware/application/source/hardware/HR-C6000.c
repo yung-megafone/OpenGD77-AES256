@@ -2768,10 +2768,11 @@ static void hrc6000EncodeNextBlock(void)
 
 // PTT has been released during an encrypted call, which is still finishing its superframe
 // (TX_1 only ends the call at txSequence 0). The stock TYT sends that tail as encrypted voice;
-// clear silence there is decrypted into noise by the receiver.
+// clear silence there is decrypted into noise by the receiver. Same for a TYT EP call: a stock TYT
+// sends no clear silence at the end, and ours did (seen in a capture) before this included it.
 static bool hrc6000AesTxTailActive(void)
 {
-	return (dmrAesTxPrivacyActive() && (settingsUsbMode != USB_MODE_HOTSPOT) &&
+	return ((dmrAesTxPrivacyActive() || dmrAesTxTytActive()) && (settingsUsbMode != USB_MODE_HOTSPOT) &&
 			((slotState == DMR_STATE_TX_1) || (slotState == DMR_STATE_TX_2)));
 }
 

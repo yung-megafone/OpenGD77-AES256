@@ -3,7 +3,7 @@
 """The radio's key table in SPI flash, as the firmware stores it (application/source/crypto/dmr_aes_hook.c).
 
 The firmware keeps keys in the stock TYT MD-UV390 key table: 100-byte entries at 0xD9F9C + 100 * slot, each
-with a type byte (0x04/0x07 AES-256, 0x21 Enhanced Privacy), the key wrapped by AES-256-ECB under two fixed,
+with a type byte (0x04/0x07 AES-256, 0x21 Enhanced Privacy, 0xE1 TYT EP), the key wrapped by AES-256-ECB under two fixed,
 global constants (the same on every radio), a key-ID style mark and a TX flag. The CPS read command ('R',
 area 1) reads any SPI flash address, so anyone with the radio and a USB cable can read the table; this module
 does it on purpose, for the owner's review:
@@ -21,11 +21,11 @@ from collections import namedtuple
 TABLE_BASE = 0xD9F9C
 ENTRY_LEN = 0x64
 TYPE_OFF, KEY_OFF, STYLE_OFF, TX_OFF = 0, 36, 68, 70
-TYPES_AES, TYPE_EP = (0x04, 0x07), 0x21
+TYPES_AES, TYPE_EP, TYPE_TYT_EP = (0x04, 0x07), 0x21, 0xE1   # 0x21 and 0xE1 are this fork's values
 STYLE_MARK, TX_FLAG = 0x5A, 0xA5
 SLOT_MIN, SLOT_MAX = 1, 15
-KIND_EMPTY, KIND_AES, KIND_EP = 0, 1, 2
-EP_LEN = 5
+KIND_EMPTY, KIND_AES, KIND_EP, KIND_TYT_EP = 0, 1, 2, 3
+EP_LEN, TYT_EP_LEN = 5, 16
 
 CPS_READ, AREA_FLASH = ord("R"), 1
 MAX_READ = 512 * 3 - 3          # usb_com.c: a read reply carries at most COM_REQUESTBUFFER_SIZE - 3 bytes
@@ -34,7 +34,7 @@ HOOK_C = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "applica
                       "dmr_aes_hook.c")
 
 StoredKey = namedtuple("StoredKey", "slot kind key style tx")
-StoredKey.__doc__ = "One table entry: kind (0 empty, 1 AES-256, 2 EP), key bytes (32, 5 or b''), style 0..2, tx flag."
+StoredKey.__doc__ = "One table entry: kind (0 empty, 1 AES-256, 2 EP, 3 TYT EP), key bytes (32, 5, 16 or b''), style 0..2, tx flag."
 
 
 class TableError(RuntimeError):
@@ -92,20 +92,21 @@ def parse_entry(slot, e, consts):
     tx = e[TX_OFF] == TX_FLAG
     style = e[STYLE_OFF + 1] if (e[STYLE_OFF] == STYLE_MARK and e[STYLE_OFF + 1] <= 2) else 0
     t = e[TYPE_OFF]
-    kind = KIND_AES if t in TYPES_AES else KIND_EP if t == TYPE_EP else KIND_EMPTY
+    kind = KIND_AES if t in TYPES_AES else KIND_EP if t == TYPE_EP else KIND_TYT_EP if t == TYPE_TYT_EP else KIND_EMPTY
     if kind == KIND_EMPTY:
         return StoredKey(slot, KIND_EMPTY, b"", style, tx)
     key32 = unwrap(e[KEY_OFF:KEY_OFF + 32], consts)
     if key32 == bytes(32) or key32 == consts[2]:
         return StoredKey(slot, KIND_EMPTY, b"", style, tx)
-    return StoredKey(slot, kind, key32 if kind == KIND_AES else key32[:EP_LEN], style, tx)
+    return StoredKey(slot, kind, key32 if kind == KIND_AES else key32[:EP_LEN] if kind == KIND_EP else key32[:TYT_EP_LEN],
+                     style, tx)
 
 
 def build_entry(kind, key, style, tx, consts):
     """A 100-byte entry as the firmware writes it (for the simulated radio)."""
     e = bytearray(b"\xff" * ENTRY_LEN)
-    if kind in (KIND_AES, KIND_EP):
-        e[TYPE_OFF:TYPE_OFF + 4] = bytes([TYPES_AES[0] if kind == KIND_AES else TYPE_EP, 0, 0, 0])
+    if kind in (KIND_AES, KIND_EP, KIND_TYT_EP):
+        e[TYPE_OFF:TYPE_OFF + 4] = bytes([{KIND_AES: TYPES_AES[0], KIND_EP: TYPE_EP, KIND_TYT_EP: TYPE_TYT_EP}[kind], 0, 0, 0])
         e[4:36] = bytes(32)
         e[KEY_OFF:KEY_OFF + 32] = wrap(bytes(key).ljust(32, b"\0"), consts)
         e[STYLE_OFF:ENTRY_LEN] = bytes(ENTRY_LEN - STYLE_OFF)

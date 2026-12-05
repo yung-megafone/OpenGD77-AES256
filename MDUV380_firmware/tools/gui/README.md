@@ -41,8 +41,10 @@ them, and they are remembered.
 
 For the selected slot:
 
-- **Write Key:** write an AES-256 key (64 hex) or an EP key (10 hex) with its key-ID style (Auto, Plain or
-  0xF_), then verify the radio's copy in flash and in use. Writing to a slot that holds a key asks first.
+- **Write Key:** write an AES-256 key (64 hex), an EP key (10 hex) or a TYT EP key (32 hex; scrambling, not
+  encryption, and work in progress: receive from stock TYT radios only) with its key-ID style (Auto, Plain or 0xF_;
+  TYT EP has none), then verify the radio's copy in flash and
+  in use. Writing to a slot that holds a key asks first.
 - **Generate:** a new random key for the chosen algorithm, from the operating system's secure random source.
   Press **Show** and keep a copy for the other radios that need it (same key, same slot).
 - **Verify:** compare the slot with a key you type, without writing; with no key typed, show its checks.
@@ -50,7 +52,7 @@ For the selected slot:
 - **Reveal Key:** read the slot's key back from the radio's flash into the key field, after asking. It is
   never written to the console or log. (The radio's ordinary flash read makes this possible for anyone with
   the radio and a cable: see the guide's security notes.)
-- **Set as Global TX Key / Global TX Key Off:** the key channels set to Encrypt TX: Inherit transmit with.
+- **Set as Global TX Key / Global TX Key Off:** the key channels set to Key: Inherit transmit with.
   A channel set to its own key slot, or to Off, ignores it. BUILD.md, "Which key a channel transmits with",
   has the details.
 

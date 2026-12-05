@@ -2,7 +2,7 @@
 # Copyright (c) 2026 yung-megafone
 """A simulated OpenGD77-AES radio on the CPS serial protocol, for tests and the GUI's "Simulated radio" mode.
 
-It answers the key commands the way the firmware's cpsHandleCommand does (usb_com.c): 0x80/0x87 store a key
+It answers the key commands the way the firmware's cpsHandleCommand does (usb_com.c): 0x80/0x87/0x8F store a key
 and echo 'C' (or '-' when nothing was stored), 0x8E sets a slot's key-ID style, 0x81 selects the TX key,
 0x8D returns [C, 0, 7, kindFlash, chkFlash(2), kindRam, chkRam(2), style] with the check being 16 bits of
 CRC-32 over the key bytes. 'R' area 1 reads SPI flash, where the key table is laid out as the firmware stores
@@ -59,9 +59,9 @@ class FakeRadio:
             if len(p) < 2 or p[0] != CMD:
                 return b""
             sub = p[1]
-            if sub in (0x80, 0x87):
-                kid, key = p[2], bytes(p[3:3 + (32 if sub == 0x80 else 5)])
-                kind = 1 if sub == 0x80 else 2
+            if sub in (0x80, 0x87, 0x8F):
+                n, kind = {0x80: (32, 1), 0x87: (5, 2), 0x8F: (16, 3)}[sub]
+                kid, key = p[2], bytes(p[3:3 + n])
                 if mode == "refuse" or not SLOT_MIN <= kid <= SLOT_MAX:
                     return b"-"
                 stored = bytes([key[0] ^ 0xFF]) + key[1:] if mode == "wrongbytes" else key

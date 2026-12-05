@@ -14,6 +14,12 @@ int  dmrAesStoreKeyEp(uint8_t keyId, const uint8_t *key5);  /* persistent; UI/ma
 /* TYT Basic Privacy keys: 2 bytes, high byte first (the 4 hex digits as typed). See tyt_bp.h. */
 void dmrAesSetKeyRamBp(uint8_t keyId, const uint8_t *key2); /* RAM-only key load (bench) */
 int  dmrAesStoreKeyBp(uint8_t keyId, const uint8_t *key2);  /* persistent; UI/main-loop context only */
+/* TYT "Enhanced Privacy" (TYT EP, the stock TYT firmware's own mode, see dmr_tyt_ep.h): 16 bytes, same slots
+ * and flash table. Not Motorola EP above. Persistent; UI/main-loop context only (computes the slot's mask). */
+int  dmrAesStoreKeyTytEp(uint8_t keyId, const uint8_t *key16);
+/* A slot's algorithm, any kind: DMR_ALG_AES256, DMR_EP_ALG_ID (0x21), DMR_ALG_TYT_EP (0xE1, internal),
+ * DMR_TYT_BP_ALG_ID (0x0B, internal), or 0 if empty. Use this (not dmr_aes_slot_alg, which does not know TYT EP) wherever a slot's kind is shown. */
+uint8_t dmrAesSlotAlg(uint8_t keyId);
 /* TX key selection: 0 = encrypted TX disabled, otherwise the keyId to transmit with. */
 uint8_t dmrAesTxKeyId(void);
 int     dmrAesSetTxKeyId(uint8_t keyId);
@@ -21,9 +27,9 @@ int     dmrAesSetTxKeyId(uint8_t keyId);
  * that use osDelay, so they must NOT run from the CPS critical section). */
 int      dmrAesEnsureCustomDataRegion(void); /* write the "OpenGD77" magic on a blank custom-data region */
 int      dmrAesClearKey(uint8_t keyId);      /* clear the stored key for keyId */
-/* Key check for the host loader (CPS 0x8D): out[0]=kind in flash (0 none,1 AES,2 EP,3 TYT BP), out[1..2]=check of
+/* Key check for the host loader (CPS 0x8D): out[0]=kind in flash (0 none,1 AES,2 EP,3 TYT EP,4 TYT BP), out[1..2]=check of
  * the flash copy, out[3]=kind in RAM, out[4..5]=check of the RAM copy, out[6]=key-ID style in use. A check is the low 16 bits of the
- * CRC-32 of the key bytes (32 for AES, 5 for EP), big-endian; 0 when the kind is 0. Never returns key bytes. */
+ * CRC-32 of the key bytes (32 for AES, 5 for EP, 16 for TYT EP, 2 for TYT BP), big-endian; 0 when the kind is 0. Never returns key bytes. */
 void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
 
 /* ---- DEV BUILD: show a stored key on the radio's own screen -------------------------------------
@@ -34,8 +40,9 @@ void dmrAesKeyCheck(uint8_t keyId, uint8_t out[7]);
 #define DMR_KEY_VIEW 1
 #endif
 #if DMR_KEY_VIEW
-/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5, a TYT BP key the
- * first 2). Returns 0 = empty, 1 = AES-256, 2 = EP, 3 = TYT BP. The caller must wipe key[] after use. */
+/* Reads slot keyId from flash into key[] (32 bytes; an EP key uses the first 5, a TYT EP key the first 16,
+ * a TYT BP key the first 2). Returns 0 = empty, 1 = AES-256, 2 = EP, 3 = TYT EP, 4 = TYT BP. The caller must
+ * wipe key[] after use. */
 int dmrAesViewKey(uint8_t keyId, uint8_t key[32]);
 #endif
 /* Per-key wire key-ID style (DMR_KEYID_STYLE_*, see crypto/dmr_aes.h). Stored in the AESK block, so it
@@ -68,6 +75,7 @@ void dmrAesTxVoice(uint8_t *ambe, int seq);
 void dmrAesTxCodecFrame(uint16_t *b49);            /* encrypt 49 AMBE params during encode */
 void dmrAesTxStuffMI(uint16_t *b72);               /* stuff Late-Entry MI into post-ECC codeword */
 int  dmrAesTxActive(void);
+int  dmrAesTxTytActive(void);                      /* the current TX call scrambles with TYT EP (no AES stream) */
 void dmrAesTxEnd(void);
 int  dmrAesTxEmbSb(uint8_t out4[4]);               /* burst-F EMB Late-Entry Single Block (alg/key) */
 #ifdef DMR_AES_DIAG_PATTERN
