@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""tools/stock_key_table.py: the key table in SPI flash, against the firmware's own definitions."""
+"""tools/stock_key_table.py: the stock TYT key table layout (read from old backups and stock radios), against the
+firmware's own definitions. The radio itself now keeps its keys in the OpenTYT key store."""
 import pytest
 
-from opentyt_cps.core import keys, paths
+from opentyt_cps.core import paths
 
 pytest.importorskip("cryptography")
 skt = paths.stock_key_table()
@@ -36,25 +37,3 @@ def test_entries_parse_like_the_firmware():
     assert erased.kind == 0
     blank = skt.parse_entry(5, skt.build_entry(1, c[2], 0, False, c), c)       # the stock "unset" key
     assert blank.kind == 0
-
-
-def test_read_is_logged_without_data(service, radio, logged):
-    service.write_key(9, "77" * 32, keys.KIND_AES)
-    k = service.reveal(9)
-    assert k.key == bytes.fromhex("77" * 32)
-    replies = [t for d, t in logged if d == "<<" and "flash data hidden" in t]
-    assert replies and all("77 77" not in t for _, t in logged)
-
-
-def test_global_tx_reads_one_byte_per_slot(service, radio):
-    service.set_tx_key(12)
-    n = len(radio.commands)
-    assert service.read_global_tx() == 12
-    reads = [p for p in radio.commands[n:] if p[:1] == b"R"]
-    assert reads and all(int.from_bytes(p[6:8], "big") == 1 for p in reads)
-
-
-def test_old_firmware_refusing_reads(service, radio):
-    radio.behaviour = "silent"
-    with pytest.raises(skt.TableError):
-        service.read_global_tx()

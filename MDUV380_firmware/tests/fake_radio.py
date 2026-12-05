@@ -1,52 +1,72 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""A simulated OpenGD77-AES radio on the CPS serial protocol, for tests and the GUI's "Simulated radio" mode.
+"""A simulated OpenTYT radio on the CPS serial protocol, for tests and the GUI's "Simulated radio" mode.
 
-It answers the key commands the way the firmware's cpsHandleCommand does (usb_com.c): 0x80/0x87/0x8F store a key
-and echo 'C' (or '-' when nothing was stored), 0x8E sets a slot's key-ID style, 0x81 selects the TX key,
-0x8D returns [C, 0, 7, kindFlash, chkFlash(2), kindRam, chkRam(2), style] with the check being 16 bits of
-CRC-32 over the key bytes. 'R' area 1 reads SPI flash, where the key table is laid out as the firmware stores
-it (tools/stock_key_table.py; needs the cryptography package). `behaviour` picks a failure to reproduce:
+It answers the key store commands the way the firmware does (crypto/ks_cps.c, usb_com.c):
+
+  0xC0 INFO     -> C0 ver state records tx used nameLen canRead
+  0xC1 LIST     -> C1 n, n x [rec kind keyId flags len name[11] check(2)]
+  0xC2 PUT      -> C2 status index   (every entry checked first; all or nothing)
+  0xC3 READKEY  -> C3 kind len key[32]
+  0xC4 WIPE     -> C4 status
+  0x8D check    -> C 0 7 kindFlash chkFlash(2) kindRam chkRam(2) style
+
+with the check being 16 bits of CRC-32 over the key bytes. `behaviour` picks a failure to reproduce:
 
   ok          a healthy radio
-  refuse      every write is refused ('-'): nothing is stored
+  refuse      every write fails in flash (PUT status 8): nothing is stored
   wrongbytes  writes are acknowledged but a different key is stored (the field failure the verify step catches)
-  nocheck     a firmware without command 0x8D (no key-check reply)
+  old         a firmware without the key store commands (no reply to 0xC0..0xC4)
   silent      the radio never answers
 
     radio = FakeRadio()
     serial_module = radio.serial_module()       # a stand-in for `import serial`, for aes_key_tool.session()
 """
-import os
-import sys
 import threading
 import time
 import types
 import zlib
 
 CMD = 0x43
-SLOT_MIN, SLOT_MAX = 1, 15
-BEHAVIOURS = ("ok", "refuse", "wrongbytes", "nocheck", "silent")
+REC_MIN, REC_MAX = 1, 64
+KEY_LEN = {1: 32, 2: 5, 3: 16, 4: 2}
+PUT_MAX, ENTRY_LEN = 40, 48
+BEHAVIOURS = ("ok", "refuse", "wrongbytes", "old", "silent")
 PORT_NAME = "SIM:radio"
 
 
+class Rec:
+    __slots__ = ("kind", "key_id", "name", "key")
+
+    def __init__(self, kind, key_id, name, key):
+        self.kind, self.key_id, self.name, self.key = kind, key_id, name, key
+
+
 class FakeRadio:
-    def __init__(self, behaviour="ok", latency=0.0):
+    def __init__(self, behaviour="ok", latency=0.0, can_read=True):
         self.behaviour = behaviour
         self.latency = latency          # seconds per reply, to make a simulated GUI feel like hardware
+        self.can_read = can_read        # a build with DMR_KEY_VIEW (answers READKEY)
         self.lock = threading.Lock()
         self.reset()
 
     def reset(self):
         with self.lock:
-            self.flash, self.ram, self.style = {}, {}, {}
+            self.records = {}           # rec -> Rec (flash)
+            self.ram = {}               # rec -> (kind, key): what the radio uses now
             self.tx_key = 0
+            self.state = 1              # KS_INIT_EMPTY
             self.commands = []          # every payload received, for tests
 
-    @staticmethod
-    def _chk(entry):
-        return (0, 0) if entry is None else (entry[0], zlib.crc32(entry[1]) & 0xFFFF)
+    # ---- helpers for tests -------------------------------------------------------------------------------
+    def store(self, rec, kind, key, key_id=None, name=None):
+        """Put a record straight into the simulated store (as if written earlier)."""
+        with self.lock:
+            self.records[rec] = Rec(kind, rec if key_id is None else key_id, str(rec) if name is None else name, bytes(key))
+            self.ram[rec] = (kind, bytes(key))
+            self.state = 0
 
+    # ---- the protocol ------------------------------------------------------------------------------------
     def handle(self, p):
         """One command payload -> the reply bytes."""
         with self.lock:
@@ -54,56 +74,117 @@ class FakeRadio:
             mode = self.behaviour
             if mode == "silent":
                 return b""
-            if p[:1] == b"R" and len(p) >= 8:
-                return self._read(p[1], int.from_bytes(p[2:6], "big"), int.from_bytes(p[6:8], "big"))
             if len(p) < 2 or p[0] != CMD:
-                return b""
-            sub = p[1]
-            if sub in (0x80, 0x87, 0x8F):
-                n, kind = {0x80: (32, 1), 0x87: (5, 2), 0x8F: (16, 3)}[sub]
-                kid, key = p[2], bytes(p[3:3 + n])
-                if mode == "refuse" or not SLOT_MIN <= kid <= SLOT_MAX:
-                    return b"-"
-                stored = bytes([key[0] ^ 0xFF]) + key[1:] if mode == "wrongbytes" else key
-                self.flash[kid] = self.ram[kid] = (kind, stored)
-                return bytes([CMD])     # firmware echoes the command byte 'C' on success
-            if sub == 0x8E:
-                if mode == "refuse" or not SLOT_MIN <= p[2] <= SLOT_MAX or p[3] > 2:
-                    return b"-"
-                self.style[p[2]] = p[3]
-                return bytes([CMD])
-            if sub == 0x81:
-                if mode == "refuse" or p[2] > SLOT_MAX:
-                    return b"-"
-                self.tx_key = p[2]
-                return bytes([CMD])
-            if sub == 0x8D:
-                if mode == "nocheck":
-                    return b""
-                kf, cf = self._chk(self.flash.get(p[2]))
-                kr, cr = self._chk(self.ram.get(p[2]))
-                return bytes([CMD, 0, 7, kf, cf >> 8, cf & 255, kr, cr >> 8, cr & 255, self.style.get(p[2], 0)])
-            if sub in (0, 5):
                 return b"-"
+            sub = p[1]
+            if 0xC0 <= sub <= 0xC4:
+                if mode == "old":
+                    return b""
+                return {0xC0: self._info, 0xC1: self._list, 0xC2: self._put, 0xC3: self._read_key,
+                        0xC4: self._wipe}[sub](p, mode)
+            if sub == 0x8D:
+                return self._check(p[2] if len(p) > 2 else 0)
             return b"-"
 
-    def _read(self, area, addr, n):
-        """CPS 'R': area 1 is SPI flash. Unwritten flash reads 0xFF; the key table holds what was stored."""
-        if area != 1 or not 0 < n <= 1533:
-            return b"-"
-        skt = _stock_key_table()
-        consts = skt.wrap_constants()
-        data = bytearray(b"\xff" * n)
-        for slot in range(SLOT_MIN, SLOT_MAX + 1):
-            base = skt.entry_addr(slot)
-            if base + skt.ENTRY_LEN <= addr or base >= addr + n:
+    def _info(self, p, mode):
+        used = sum(1 for r in self.records.values() if r.kind)
+        return bytes([0xC0, 1, self.state, REC_MAX, self.tx_key, used, 11, 1 if self.can_read else 0])
+
+    def _list(self, p, mode):
+        first, count = max(p[2], 1), p[3]
+        out = bytearray()
+        n = 0
+        rec = first
+        while rec <= REC_MAX and n < count:
+            r = self.records.get(rec)
+            if r and r.kind:
+                out += bytes([rec, r.kind, r.key_id, 0, len(r.key)]) + r.name.encode()[:11].ljust(11, b"\0")
+                c = zlib.crc32(r.key) & 0xFFFF
+                out += bytes([c >> 8, c & 255])
+            else:
+                out += bytes([rec]) + bytes(17)
+            rec += 1
+            n += 1
+        return bytes([0xC1, n]) + bytes(out)
+
+    def _put(self, p, mode):
+        n, tx = p[2], p[3]
+        entries = [p[4 + ENTRY_LEN * i: 4 + ENTRY_LEN * (i + 1)] for i in range(n)]
+        if n > PUT_MAX or (n == 0 and tx == 0xFF) or any(len(e) < ENTRY_LEN for e in entries):
+            return bytes([0xC2, 1, 0xFF])
+        seen = set()
+        for i, e in enumerate(entries):
+            rec, kind, ln = e[0], e[1], e[4]
+            if not REC_MIN <= rec <= REC_MAX or rec in seen:
+                return bytes([0xC2, 2, i])
+            seen.add(rec)
+            if kind == 0:
                 continue
-            kind, key = self.flash.get(slot, (0, b""))
-            entry = skt.build_entry(kind, key, self.style.get(slot, 0), self.tx_key == slot, consts)
-            for i, b in enumerate(entry):
-                if addr <= base + i < addr + n:
-                    data[base + i - addr] = b
-        return b"R" + n.to_bytes(2, "big") + bytes(data)
+            if kind not in KEY_LEN:
+                return bytes([0xC2, 3, i])
+            if ln == 0:
+                cur = self.records.get(rec)
+                if not cur or cur.kind != kind:
+                    return bytes([0xC2, 5, i])
+                continue
+            if ln != KEY_LEN[kind]:
+                return bytes([0xC2, 4, i])
+            if kind == 4 and e[16:18] == b"\0\0":
+                return bytes([0xC2, 6, i])
+        by_rec = {e[0]: e for e in entries}
+        if tx != 0xFF:
+            if tx > REC_MAX:
+                return bytes([0xC2, 7, 0xFF])
+            if tx:
+                e = by_rec.get(tx)
+                if (e[1] == 0) if e is not None else not (self.records.get(tx) and self.records[tx].kind):
+                    return bytes([0xC2, 7, 0xFF])
+        if mode == "refuse":
+            return bytes([0xC2, 8, 0xFF])
+        for rec, e in by_rec.items():
+            kind, ln = e[1], e[4]
+            if kind == 0:
+                self.records.pop(rec, None)
+                self.ram.pop(rec, None)
+                if tx == 0xFF and self.tx_key == rec:
+                    tx = 0
+                continue
+            name = bytes(e[5:16]).split(b"\0", 1)[0].decode("ascii", "replace")
+            key = bytes(e[16:16 + ln]) if ln else self.records[rec].key
+            if ln and mode == "wrongbytes":
+                key = bytes([key[0] ^ 0xFF]) + key[1:]
+            self.records[rec] = Rec(kind, e[2], name, key)
+            self.ram[rec] = (kind, key)
+        if tx != 0xFF:
+            self.tx_key = tx
+        self.state = 0
+        return bytes([0xC2, 0, 0xFF])
+
+    def _read_key(self, p, mode):
+        if not self.can_read:
+            return b"-"
+        r = self.records.get(p[2])
+        if not r or not r.kind:
+            return bytes([0xC3, 0, 0]) + bytes(32)
+        return bytes([0xC3, r.kind, len(r.key)]) + r.key.ljust(32, b"\0")
+
+    def _wipe(self, p, mode):
+        if bytes(p[2:6]) != b"WIPE":
+            return bytes([0xC4, 1])
+        if mode == "refuse":
+            return bytes([0xC4, 8])
+        self.records.clear()
+        self.ram.clear()
+        self.tx_key = 0
+        self.state = 1
+        return bytes([0xC4, 0])
+
+    def _check(self, rec):
+        r = self.records.get(rec)
+        kf, cf = (r.kind, zlib.crc32(r.key) & 0xFFFF) if r and r.kind else (0, 0)
+        ram = self.ram.get(rec)
+        kr, cr = (ram[0], zlib.crc32(ram[1]) & 0xFFFF) if ram else (0, 0)
+        return bytes([CMD, 0, 7, kf, cf >> 8, cf & 255, kr, cr >> 8, cr & 255, 0])
 
     def serial_module(self):
         """A module that stands in for pyserial: Serial(...) talks to this radio; comports() lists it."""
@@ -140,7 +221,7 @@ class FakeRadio:
                 self.out = radio.handle(p)
                 return len(p)
 
-        port = types.SimpleNamespace(device=PORT_NAME, vid=0x1FC9, pid=0x0094, description="Simulated OpenGD77 radio")
+        port = types.SimpleNamespace(device=PORT_NAME, vid=0x1FC9, pid=0x0094, description="Simulated OpenTYT radio")
         lp = types.ModuleType("serial.tools.list_ports")
         lp.comports = lambda: [port]
         tools = types.ModuleType("serial.tools")
@@ -150,11 +231,3 @@ class FakeRadio:
         mod.SerialException = OSError
         mod.tools = tools
         return mod
-
-
-def _stock_key_table():
-    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
-    import stock_key_table
-    return stock_key_table

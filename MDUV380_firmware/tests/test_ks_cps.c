@@ -141,8 +141,10 @@ int main(void)
         CHECK(put() == KS_CPS_BAD_TX && rep[2] == 0xFF, "TX on an empty record refused");
         putBegin(65); putEntry(3, KS_KIND_AES256, 3, "a", aes, 32);
         CHECK(put() == KS_CPS_BAD_TX, "TX 65 refused");
-        putBegin(1); req[2] = 0;
-        CHECK(put() == KS_CPS_BAD_REQUEST, "PUT of 0 records refused");
+        putBegin(0xFF); req[2] = 0;
+        CHECK(put() == KS_CPS_BAD_REQUEST, "PUT of 0 records that sets no TX refused");
+        putBegin(5); req[2] = 0;
+        CHECK(put() == KS_CPS_BAD_TX, "TX-only PUT on an empty record refused");
         uint32_t after = 0; for (int i = 0; i < 8192; i++) after = after * 31 + s_flash[KS_FLASH_BASE + i];
         CHECK(before == after, "refused PUTs wrote nothing");
         printf("  %s refusals\n", fails == f0 ? "PASS" : "FAIL");
@@ -160,6 +162,14 @@ int main(void)
     CHECK(put() == KS_CPS_OK && dmrAesTxKeyId() == 0 && dmrAesSlotAlg(40) == 0, "emptying the TX record: TX off");
     putBegin(1); putEntry(41, KS_KIND_NONE, 0, NULL, NULL, 0);
     CHECK(put() == KS_CPS_OK && dmrAesTxKeyId() == 1 && dmrAesSlotAlg(41) == 0, "delete + TX select in one write");
+
+    /* TX-only PUT (no records) */
+    putBegin(64); req[2] = 0;
+    CHECK(put() == KS_CPS_OK && dmrAesTxKeyId() == 64, "TX-only PUT selects record 64");
+    putBegin(0); req[2] = 0;
+    CHECK(put() == KS_CPS_OK && dmrAesTxKeyId() == 0, "TX-only PUT turns TX off");
+    putBegin(1); req[2] = 0;
+    CHECK(put() == KS_CPS_OK && dmrAesTxKeyId() == 1, "TX back to record 1");
 
     /* survives a reboot */
     dmrAesInit(); dmrAesLoadKeys();

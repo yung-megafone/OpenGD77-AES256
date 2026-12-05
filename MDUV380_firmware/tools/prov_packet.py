@@ -106,7 +106,7 @@ def item_setting(field, value):
     return bytes([pc.OP_SET_SETTING, idx]) + struct.pack("<I", value & 0xFFFFFFFF)
 
 def item_key(slot, key32):
-    assert len(key32) == 32 and 1 <= slot <= 15
+    assert len(key32) == 32 and 1 <= slot <= 64
     return bytes([pc.OP_STORE_KEY, slot]) + key32
 
 def item_status():

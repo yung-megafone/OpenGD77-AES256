@@ -40,7 +40,7 @@ In short:
 
 ```sh
 ./flash.sh '/path/to/MD9600-CSV(2571V5)-V26.45.bin'       # radio in DFU mode: check donor, build, flash
-python3 MDUV380_firmware/tools/aes_key_tool.py --key <64 hex> --keyid 1 --tx-key 1   # load a key, make it the TX key
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 1 --key <64 hex> --tx-key 1   # load a key, make it the TX key
 ```
 
 or do both from the app: `python3 MDUV380_firmware/tools/gui/run_gui.py`.
@@ -61,8 +61,11 @@ sticker** on its battery side: 5 W and older 10 W MD-UV380/390 radios take OpenG
   (one fixed 49-bit mask for every frame), keyed by the channel as on a stock TYT. **Work in progress:** OpenTYT
   receives a stock TYT's TYT EP calls, but a stock TYT does not yet play OpenTYT's. See
   [BUILD.md, "Keys"](BUILD.md#keys).
-- **15 key slots** in the stock TYT key table: keys survive reboots, firmware flashes and a swap back to stock
-  firmware. Load them over USB with verification (`aes_key_tool.py` or the app), or on the radio.
+- **TYT Basic Privacy** (16-bit key, 4 hex): the stock TYT firmware's Basic mode, also **scrambling**.
+- **64 key records** in OpenTYT's own key store, each with an **editable on-air key ID** (0..255) and a name:
+  keys survive reboots and firmware flashes, a power cut during a write cannot lose them, and they are wrapped
+  under the radio's chip ID at rest. Load them over USB with verification (`aes_key_tool.py` or the app), or on
+  the radio. Keys from the stock key table are moved over on the first boot.
 - **Per-channel keys:** each channel transmits with its own key, the global TX key, or in clear.
 - **A desktop app** (the OpenTYT CPS extension) for keys, building and flashing.
 - **Optional, off by default:** encrypted DMR SMS, fast analog scan, the dual screen and the TA2TWC screens

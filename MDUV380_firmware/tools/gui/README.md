@@ -34,27 +34,27 @@ the radio is in **Normal mode** (keys can be loaded) or **DFU mode** (it can be 
 
 ![The Keys tab (simulated radio)](docs/keys-tab.png)
 
-**Read All Slots** lists all 15 slots, as `aes_key_tool.py --show` does: the algorithm, a 16-bit check of
-the copy in flash and the copy in use (never the key itself), the key-ID style, and the **Global TX** key,
-read from the radio's key table. Right-click the table header to reset the column widths; you can drag
-them, and they are remembered.
+**Read Keys** lists the radio's 64 key records, as `aes_key_tool.py --list` does: each record's kind, on-air
+key ID, name, a 16-bit check of the key (never the key itself), and the **TX** (global TX) key. **Show empty**
+hides or shows the unused records. Right-click the table header to reset the column widths; you can drag them,
+and they are remembered.
 
-For the selected slot:
+For the selected record:
 
-- **Write Key:** write an AES-256 key (64 hex), an EP key (10 hex) or a TYT EP key (32 hex; scrambling, not
-  encryption, and work in progress: receive from stock TYT radios only) with its key-ID style (Auto, Plain or 0xF_;
-  TYT EP has none), then verify the radio's copy in flash and
-  in use. Writing to a slot that holds a key asks first.
-- **Generate:** a new random key for the chosen algorithm, from the operating system's secure random source.
-  Press **Show** and keep a copy for the other radios that need it (same key, same slot).
-- **Verify:** compare the slot with a key you type, without writing; with no key typed, show its checks.
-- **Set Style Only:** change the slot's key-ID style and keep its key.
-- **Reveal Key:** read the slot's key back from the radio's flash into the key field, after asking. It is
-  never written to the console or log. (The radio's ordinary flash read makes this possible for anyone with
-  the radio and a cable: see the guide's security notes.)
+- **Write:** write an AES-256 (64 hex), ARC4 (10 hex), TYT EP (32 hex) or TYT BP (4 hex) key with its **Key ID**
+  (0..255; **Default** gives the kind's usual ID) and **Name** (up to 11 characters), then read the record back
+  and check everything, in flash and in use. With the key field empty, only the key ID and name change and the
+  stored key stays. Replacing a key asks first. TYT EP and TYT BP are scrambling, not encryption.
+- **Generate:** a new random key for the chosen kind, from the operating system's secure random source.
+  Press **Show** and keep a copy for the other radios that need it (same key, same key ID).
+- **Verify:** compare the record with a key you type, by check value, without writing.
+- **Reveal Key:** read the record's key back from the radio into the key field, after asking (CPS `0xC3`, only
+  in builds with `DMR_KEY_VIEW`). It is never written to the console or log.
+- **Delete:** empty the record, after asking.
 - **Set as Global TX Key / Global TX Key Off:** the key channels set to Key: Inherit transmit with.
-  A channel set to its own key slot, or to Off, ignores it. BUILD.md, "Which key a channel transmits with",
+  A channel set to its own key record, or to Off, ignores it. BUILD.md, "Which key a channel transmits with",
   has the details.
+- **Wipe All Keys:** erase every record, after you type `WIPE`.
 
 The key field is masked until you press **Show**, and it clears after a verified write. The radio must be in
 normal mode.

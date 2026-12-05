@@ -177,38 +177,79 @@ see the OpenGD77 install guide) before running `flash.sh` / the loader.
 ## Keys
 Step-by-step use is in the getting-started guide; this is the reference. With the radio connected over USB (it enumerates as an OpenGD77 CPS serial port, VID:PID `1fc9:0094`):
 ```sh
-python3 MDUV380_firmware/tools/aes_key_tool.py --key <64-hex> --keyid 1 [--tx-key 1] [--port COM4]   # AES-256
-python3 MDUV380_firmware/tools/aes_key_tool.py --ep-key <10-hex> --keyid 2                            # Motorola EP
-python3 MDUV380_firmware/tools/aes_key_tool.py --show                                                 # what each slot holds
-python3 MDUV380_firmware/tools/aes_key_tool.py --keyid 2 --style plain|tyt|auto                          # key-ID style (TX signalling)
+python3 MDUV380_firmware/tools/aes_key_tool.py --list                                             # every record: kind, key ID, name, check
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 1 --key <64-hex> [--tx-key 1] [--port COM4]  # AES-256
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 2 --ep-key <10-hex>                         # ARC4 (Motorola EP)
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 3 --tyt-ep-key <32-hex>                     # TYT EP
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 4 --bp-key <4-hex>                          # TYT BP
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 40 --key <64-hex> --key-id 200 --name Fire  # any ID, a name
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 40 --key-id 9                               # change the ID only
+python3 MDUV380_firmware/tools/aes_key_tool.py --record 40 --delete
+python3 MDUV380_firmware/tools/aes_key_tool.py --reveal 40                                          # DMR_KEY_VIEW builds
+python3 MDUV380_firmware/tools/aes_key_tool.py --wipe --yes                                         # erase every key
 ```
-The tool writes the key (CPS `0x80` AES, `0x87` EP) into the stock key table, then asks the radio for a check value
-of the slot (`0x8D`: 16 bits of CRC-32 over the key bytes, for the copy in flash and the copy in RAM) and compares it
-with the key it sent. It prints `VERIFIED` only when both copies match, and exits 1 when the radio refuses the write,
-stores different bytes, or the firmware has no `0x8D`. `-v` prints the raw bytes exchanged. The check value never
-contains key bytes. Keys can also be entered on the radio under Menu > Options > Crypto (slot, then algorithm, then the key ID for AES-256
-and ARC4, then the key; see the getting-started guide).
+The radio holds up to **64 key records**. A record holds one key of one kind (AES-256, ARC4, TYT EP, TYT BP), the
+**key ID** it is known by on the air (0..255, editable), and a name of up to 11 characters. Records are numbered
+1..64 on the radio, in the tools and in a channel's Key setting; the key ID is separate, so record 3 can send and
+answer to ID 200, matching whatever ID the other radios use for that key.
 
-**View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View key" row to the
-Crypto Keys menu that prints the stored key in clear on the radio screen (useful for bench work, but anyone holding
-the unlocked radio can read the key). The screen carries no warning text. For a release build, compile with
-`-DDMR_KEY_VIEW=0`: the row and the viewer are removed entirely. The key loader never reads key bytes back from the
-radio (it only compares a 16-bit check value) whatever this flag is set to.
+After a write the tool lists the records it wrote and compares their kind, key ID, name and check value (16 bits of
+CRC-32 over the key bytes) with what it sent, then asks for the copy the radio is using now (`0x8D`). It prints
+`VERIFIED` only when everything matches, and exits 1 when the radio refuses the write or holds something else. `-v`
+prints the bytes exchanged, with key bytes masked. Keys can also be entered on the radio under Menu > Options > Crypto
+(a list of the 64 records: pick one, then its kind and key, and Key ID to change its ID; see the getting-started guide).
 
-**Reading keys back over USB.** No key command returns key bytes, but the radio's ordinary CPS flash read (`'R'`,
-area 1, used for codeplug backups) reads the key table in SPI flash in every build, `DMR_KEY_VIEW` or not. The table
-(0xD9F9C, 100 bytes per slot) holds each key wrapped by AES-256 under two fixed constants that are the same on every
-radio, so anyone with the radio and a USB cable can recover its keys: treat a lost radio as a key compromise. The
-GUI's **Reveal Key** does this on purpose, after asking, for the owner's review (`tools/stock_key_table.py`); it puts
-the key in the window only, never in the console or log.
+**Key IDs.** A new key gets its kind's usual ID: AES-256 `0xF0|record` (the TYT form) and ARC4 the record number for
+records 1..15, the record number above that; TYT EP `0xF0|(record & 15)`; TYT BP sends no ID (0). Change it with
+`--key-id`, in the GUI, or with Key ID on the radio. On transmit the PI header and the burst-F single block carry
+the record's ID. On receive the radio looks for a record of the call's algorithm with exactly that ID; for an ID
+below 16 it then also accepts the other form (`0xF3` finds a record with ID 3, and the other way round), so keys
+imported from stock and radios that send either form keep working. Two records of one kind with one ID: receive
+uses the lower record (the GUI warns).
 
-**Where keys live.** The firmware keeps keys in the stock TYT MD-UV390 key table in SPI flash
-(`application/source/crypto/dmr_aes_hook.c`): 100-byte entries at `0xD9F9C + 0x64 * slot` for slots 1..15, each
-`[type:4][name UTF-16LE:32][wrapped key:32][pad:32]`, with type `0x04`/`0x07` for AES-256 and `0x21` for EP (our
-value: the stock firmware's EP type is not known yet), the key-ID style at byte 68 (`0x5A` mark, then the style) and
-the TX flag at byte 70 (`0xA5`). A key is wrapped by reversing it and AES-256-ECB-encrypting its two halves under
-two fixed constants. Because it is the stock table, keys survive a swap between this firmware and stock TYT
-firmware, and tools that read the whole SPI flash (CHIRP) carry them.
+**Where keys live: the key store.** `application/source/crypto/keystore.c`. Two 4 KB sectors of SPI flash at
+`0xDFE000` and `0xDFF000`, just below the GPS log at 14 MB (the 16 MB W25Q128 every MD-UV380/390 has; on a smaller
+chip there is no store). Each sector holds a whole copy of the store: a 64-byte header (`OTKS`, version, record
+size, record count, TX record, a sequence number and a key check), 64 records of 48 bytes
+(`kind, key ID, flags, length, generation, name[11], key[32]`), then a CRC-32. A write builds the new copy in the
+other sector with the next sequence number and reads it back; only a whole copy with a good CRC is used, so a power
+cut during a write leaves the previous keys in force. Every write rewrites the whole store, so a batch of records
+costs one write.
+
+**At rest** each key is XORed with AES-256-CTR under a key derived from the STM32's 96-bit chip ID, with the record
+number and its generation in the counter. A flash dump or a codeplug backup does not show the keys without that
+radio's chip ID. This is obscurity, not secrecy: whoever has the dump and the chip ID (a debugger reads it) can
+unwrap them. A store from another radio (a flash chip moved, or a full-flash backup restored) is recognised and shown
+as unreadable; the next key written starts it afresh.
+
+**From stock.** On the first boot of a store-capable build, the radio copies the keys it finds in the stock TYT key
+table (`0xD9F9C`, 100-byte entries, slots 1..15, keys wrapped under two constants every TYT shares) into the store,
+with their kinds, names, key IDs (from the old key-ID style) and the global TX flag, reads the store back, and then
+blanks those keys in the stock table. Nothing is copied again after that. The other way does not happen: after going
+back to stock firmware, enter the keys again. (The stock table also lies inside DMR ID database area 2, so a large
+DMR ID upload could overwrite it; the store is outside every CPS area.) `tools/stock_key_table.py` still reads that
+layout, for old backups.
+
+**USB commands** (`application/include/crypto/ks_cps.h`), all `'C'` then the sub-command:
+
+| Sub | Command | Request | Reply |
+|---|---|---|---|
+| `0xC0` | INFO | | `C0 version state records txRecord used nameLen canRead` |
+| `0xC1` | LIST | `first count` | `C1 n`, then `n` x `rec kind keyId flags len name[11] check(2)` |
+| `0xC2` | PUT | `n tx` + `n` x 48-byte `rec kind keyId flags len name[11] key[32]` | `C2 status index` |
+| `0xC3` | READKEY | `rec` | `C3 kind len key[32]` (builds with `DMR_KEY_VIEW` only, else `-`) |
+| `0xC4` | WIPE | `W I P E` | `C4 status` |
+
+PUT writes up to 40 records in one flash write (kind 0 empties a record, length 0 keeps its key and changes only its
+ID and name), and sets the TX record (`tx` 1..64, 0 = off, `0xFF` = keep; `n` 0 sets only that). Every entry is
+checked before anything is written, so a refused PUT changes nothing; `status` says why and `index` which entry.
+The older per-kind commands (`0x80` AES, `0x87` ARC4, `0x8F` TYT EP, `0x81` TX key, `0x8D` key check, `0x8E` key-ID
+style) still work, on records 1..64.
+
+**View key (dev flag).** By default the firmware is built with `DMR_KEY_VIEW=1`, which adds a "View" row to the
+Crypto Keys menu that prints the stored key in clear on the radio screen, and lets READKEY (`--reveal`, the GUI's
+Reveal Key) return it over USB. Useful for bench work, but anyone holding the radio can read the keys. For a release
+build, compile with `-DDMR_KEY_VIEW=0`: the row, the viewer and READKEY are removed.
 
 **Enhanced Privacy naming.** This firmware's EP is MotoTRBO Enhanced Privacy (RC4, 40-bit key), the same scheme
 the stock TYT firmware calls **Universal RC4**; a stock TYT in Universal RC4 interoperates with it. The stock
@@ -217,9 +258,8 @@ firmware's own **TYT EP** mode ("Privacy: Enhanced" in TYT's CPS) is a different
 fork's value; the type stock firmware writes for a Universal RC4 key has not been read from a radio yet.
 
 **TYT EP (the stock TYT "Enhanced" mode): scrambling, not encryption. Work in progress: receiving from a stock TYT
-works; a stock TYT does not yet play what OpenTYT transmits** (see "Status" at the end of this part). A slot can hold a
-TYT EP key (kind 3; CPS
-`0x8F`, `aes_key_tool.py --tyt-ep-key`, the app, or the radio's Crypto menu). The scheme
+works; a stock TYT does not yet play what OpenTYT transmits** (see "Status" at the end of this part). A record can hold a
+TYT EP key (kind 3; `aes_key_tool.py --tyt-ep-key`, the app, or the radio's Crypto menu). The scheme
 (`application/source/crypto/dmr_tyt_ep.c`, after dsd-fme's `crypt-tyt.c`):
 
 - The 16 key bytes are **reversed** and AES-128-encrypted once under a fixed key that is the same in every TYT radio
@@ -231,10 +271,10 @@ TYT EP key (kind 3; CPS
   header and no late-entry MI. Its burst-F embedded signalling depends on the Privacy No., not the key: dsd-fme reads
   its first 11 bits as a DMRA single block (`0x78D` for Privacy No. 1, `0x4AF` for No. 8), but the other 21 of its 32
   bits are not the standard single-block coding (raw `D637BB7D` for No. 8). OpenTYT sends the standard coding of
-  algorithm 5 / key `0xF0|slot`, which is **not** what stock sends. Nothing on the air names TYT EP, so a slot's
+  algorithm 5 / the record's key ID (by default `0xF0|record`), which is **not** what stock sends. Nothing on the air names TYT EP, so a record's
   algorithm is the internal `DMR_ALG_TYT_EP` (`0xE1`), never read from the air, and the AES path never engages on
   these calls (it needs the Privacy bit).
-- **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Key slot,
+- **Receive is keyed by the channel,** like a stock TYT: when the key a channel transmits with (its Key record,
   or the global TX key on Inherit) is a TYT EP key, every voice call on that channel that is not a signalled AES/EP
   call is descrambled. A clear call on such a channel comes out garbled, as on a stock radio with privacy on.
 - **It is weak.** The 128-bit key only selects a 49-bit mask, and the AES key that does it is public, so whoever
@@ -264,15 +304,7 @@ TYT EP key (kind 3; CPS
   set what a TYT EP call sends in burst F; `TYT_EP_TX_CLEAR=1` sends TYT EP signalling with clear voice. Each is set on
   the `make` or `flash.sh` command line (or the environment) and shown by `make flags`.
 - **Also open:** the burst-F pattern for each Privacy No., whether stock sends silence frames in the clear, data/SMS
-  (TYT EP slots send SMS in clear), and the key-table type byte stock writes for a TYT EP key (`0xE1` is a placeholder).
-
-**A key's slot number is its key ID on the air.** The PI header and late-entry block carry the slot number, and the
-receiver loads that slot (`ctx_load_key`), accepting the plain and the `0xF_` form. A shared key must be in the same
-slot on every radio.
-
-**Key-ID style** is per key and only changes what the radio *transmits* in the PI header and late-entry block; it always
-accepts either form. `auto` (default) keeps this fork's behaviour: AES-256 keys send `0xF0|id` (the TYT firmware it is
-tuned against), EP keys send the plain id. `plain` sends the bare id 1..15, `tyt` sends `0xF0|id`.
+  (TYT EP records send SMS in clear), and the key-table type byte stock writes for a TYT EP key (the import reads `0xE1`).
 
 **Which key a channel transmits with.** Each DMR channel has a **Key** setting (Menu > Channel details; the codeplug
 channel's `encrypt` byte). A change there is written to the codeplug on a plain Green (that byte only, into the stored
@@ -281,21 +313,20 @@ channel), unlike the menu's other fields, which need SK2 + Green to be saved:
 | Key | The channel transmits with |
 |---|---|
 | Inherit (default) | the **global TX key** |
-| 1..15 | that key slot, whatever the global TX key is |
+| 1..64 | that key record, whatever the global TX key is |
 | Off | nothing: always clear |
 
-The global TX key is set with `aes_key_tool.py --tx-key <slot>`, under Menu > Options > Crypto > Global TX key, or with
+The global TX key is set with `aes_key_tool.py --tx-key <record>`, under Menu > Options > Crypto > Global TX key, or with
 "Set as Global TX Key" in the GUI (`tools/gui`). `--tx-key 0` turns it off: channels on Inherit then transmit in clear,
-but channels set to a key slot still encrypt. So one key across the whole radio needs only the global TX key;
-different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Key set to its slot.
-Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with whichever loaded key the call names,
+but channels set to a key record still encrypt. So one key across the whole radio needs only the global TX key;
+different keys per channel (Key 1 on channel 1, Key 2 on channel 2) need each channel's Key set to its record.
+Encrypted SMS follows the same rule as voice. On receive, the radio decrypts with the record whose kind and key ID the call names,
 and when it joins a call part-way through it tries the channel's own TX key first.
 
 Exceptions: a channel that uses the optional per-channel DMR ID cannot have its own key (that feature stores its ID in
 the same codeplug byte), so it always inherits; Key shows N/A there and on analog channels and the VFO. A
-channel pointing at an empty key slot transmits in clear rather than garbled. The global TX key is a flag in the key
-table (byte 70 of the slot's entry, `0xA5`); the GUI reads that flag (one byte per slot, no key bytes) to show it, and
-the radio's Crypto Keys menu shows it too.
+channel pointing at an empty key record transmits in clear rather than garbled. The global TX key is kept in the key
+store's header; INFO reports it, and the GUI and the radio's Crypto Keys menu show it.
 
 ## Host tools
 All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the CPS serial port (normal mode,
@@ -304,9 +335,9 @@ All in `MDUV380_firmware/tools/` unless noted. The radio-side tools talk to the 
 | Tool | Purpose |
 | --- | --- |
 | `gui/run_gui.py` | The OpenTYT CPS extension: keys, donor check, build, flash, console (see `gui/README.md`) |
-| `aes_key_tool.py` | Load AES-256 / EP keys with verification, key-ID style, global TX key, `--show`; also a Python library |
+| `aes_key_tool.py` | The key store: list, write (all four kinds, key ID, name), delete, reveal, wipe, global TX key, every write verified; also a Python library |
 | `aes_channel_key.py` | A channel's Key setting (CPS `0x82` set, `0x83` get) |
-| `stock_key_table.py` | Library: the key table in SPI flash (layout, unwrap, the global TX flag); used by the GUI |
+| `stock_key_table.py` | Library: the stock TYT key table layout (unwrap, the TX flag), for old backups and stock radios |
 | `tyt_ep_keystream.py` | Print a TYT EP key's 49-bit mask (for comparing with captures) |
 | `tyt_ep_capture_check.py` | Which TYT EP key a capture really used, from its voice (see `captures/README.md`) |
 | `iq_dsp.py` | I/Q recordings: cut to 48 kS/s around the carrier (`narrow`), FM-demodulate for dsd-fme (`fm`) |
@@ -440,7 +471,7 @@ this is for licensed commercial/PMR use, like the AES voice.
 | insider holding the fleet key | **no** | per-slave keys are the mitigation |
 
 **Operations (v1).** Write channel N (raw 56-byte record), write zone, set VFO A/B, set a whitelisted
-settings field, store a voice AES key into slot 1..15 (the only way key bytes travel, encrypted like
+settings field, store a voice AES key into key record 1..64 (the only way key bytes travel, encrypted like
 everything else), reboot, request STATUS (result, CRC32 of the committed records read back from flash,
 firmware git hash, battery). The pairing key, the master list and the sequence counters cannot be changed
 from the air.
@@ -485,8 +516,9 @@ mismatch would only be cosmetic, and `dmrProvCrc9()` / `prov_packet.crc9()` are 
   firmware's encrypted transmissions to clear voice, and this firmware decrypts a stock radio's encrypted voice
   - including rapid back-to-back calls (the receiver locks the new call's MI from the in-band Late-Entry).
   Cross-checked with HackRF captures + DSD-FME.
-- Keys live in the stock TYT key table in SPI flash, so they survive reboots, firmware flashes and a swap back
-  to stock TYT firmware (AES-256 slots); loaded with `aes_key_tool.py` or the GUI (see "Keys").
+- Up to 64 keys of four kinds live in the OpenTYT key store in SPI flash, each with an editable on-air key ID and a
+  name; they survive reboots and firmware flashes (not a swap back to stock: enter them again there). Loaded with
+  `aes_key_tool.py`, the GUI or the radio's Crypto menu (see "Keys").
 
 ## Upstream / licence
 OpenGD77 by Roger Clark VK3KYY and contributors - see `MDUV380_firmware/tools/license.txt` and upstream headers

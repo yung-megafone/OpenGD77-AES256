@@ -12,9 +12,9 @@ from . import theme
 from .console import Console
 from .workers import Jobs, LogBus
 
-SIM_BEHAVIOURS = [("ok", "Healthy radio"), ("refuse", "Refuses every write ('-')"),
+SIM_BEHAVIOURS = [("ok", "Healthy radio"), ("refuse", "Every flash write fails"),
                   ("wrongbytes", "Acknowledges but stores different bytes"),
-                  ("nocheck", "Old firmware: no key check (0x8D)"), ("silent", "Never answers")]
+                  ("old", "Old firmware: no key store commands (0xC0..0xC4)"), ("silent", "Never answers")]
 
 MODE_TEXT = {
     devices.MODE_NORMAL: ("Normal mode", "ok", "The radio is running OpenGD77: keys can be loaded. "

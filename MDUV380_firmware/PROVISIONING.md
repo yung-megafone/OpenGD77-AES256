@@ -52,7 +52,7 @@ CODEPLUG_CUSTOM_DATA_TYPE_PROVISION (= 9), 96 bytes, little-endian:
  76   u8[20] reserved   0
 ```
 
-The voice path only ever reads the stock TYT key table (slots 1..15); it cannot select the
+The voice path only ever reads the OpenTYT key store (records 1..64); it cannot select the
 pairing key, which is in a different structure altogether. The pairing key is never printed,
 dumped or sent anywhere by the firmware; `--show` in the tool prints everything but the key.
 
@@ -143,7 +143,7 @@ anywhere, and the staging area is not touched, before the MAC and sequence check
 | 0x11 | WRITE_ZONE | `zone(1) || name(16) || channels(80 x u16 LE)` | staged: write zone record `zone` (0..79), marks it in use |
 | 0x12 | SET_VFO | `vfo(1: 0 = A, 1 = B) || record(56)` | staged: write the VFO record |
 | 0x13 | SET_SETTING | `field(1) || value(4 LE)` | staged: set a whitelisted `nonVolatileSettings` field (§6), saved with `settingsSaveSettings(true)` |
-| 0x14 | STORE_KEY | `slot(1) || key(32)` | staged: `dmrAesStoreKey(slot, key)`, slot 1..15 (voice keys only) |
+| 0x14 | STORE_KEY | `record(1) || key(32)` | staged: `dmrAesStoreKey(record, key)`, an AES-256 voice key into record 1..64 |
 | 0x20 | COMMIT | `count(1) || crc32(4 BE)` | verify the staged image, write it, reply STATUS |
 | 0x21 | ABORT | none | discard the staged image |
 | 0x30 | REBOOT | none | persist seq, reply STATUS, reboot 1.5 s later |

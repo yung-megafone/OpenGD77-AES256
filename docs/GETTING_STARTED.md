@@ -223,26 +223,26 @@ contacts, the codeplug and its programming software. The
 [OpenGD77 user guide](https://github.com/LibreDMR/OpenGD77_UserGuide) covers normal operation and
 programming the codeplug. Program your channels before setting up their encryption (section 9).
 
-**If the radio came from stock TYT firmware with keys in it:** OpenTYT keeps keys in the same key table
-stock TYT firmware uses, so AES-256 keys the radio already held stay in their slots. Press **Read All
-Slots** (section 8) to see what is there.
+**If the radio came from stock TYT firmware with keys in it:** on its first start OpenTYT moves them into
+its own key store, keeping their numbers, names and key IDs. Press **Read Keys** (section 8) to see what is
+there.
 
 ## 8. Load keys
 
 ### How keys work here
 
-- The radio has **15 key slots**. Each holds one key: **AES-256** (32 bytes, written as 64 hex characters),
-  **Enhanced Privacy** (RC4 with a 40-bit key: 5 bytes, 10 hex characters), or **TYT EP** (16 bytes, 32 hex
-  characters); see "Which EP is which" below.
-- **A call names its key by slot number,** and the receiving radio decrypts with the key in that slot. So
-  **a shared key must sit in the same slot on every radio**: a key in slot 2 here and slot 5 there will not
-  work, even though it is the same key.
-- Each slot also has a **key-ID style**, which only changes how the slot number is signalled when this radio
-  *transmits*; it always accepts either form on receive:
-  - **Auto** (default): AES-256 keys send `0xF0` plus the slot number, which is what stock TYT radios use;
-    EP keys send the plain slot number. Use Auto with stock TYT radios.
-  - **Plain:** the bare slot number 1..15. Try it if radios from other makers do not decrypt you.
-  - **0xF_:** `0xF0` plus the slot number, for EP keys as well.
+- The radio holds up to **64 keys**, in **records** numbered 1 to 64. Each record holds one key of one kind:
+  **AES-256** (32 bytes, written as 64 hex characters), **ARC4** (Enhanced Privacy, RC4 with a 40-bit key: 10
+  hex characters), **TYT EP** (32 hex characters) or **TYT BP** (TYT Basic Privacy, 4 hex characters); see
+  "Which EP is which" below. A record also has a **name** (up to 11 characters) to tell keys apart.
+- **A call names its key by key ID,** a number from 0 to 255 sent on the air. Each record has its own key ID,
+  and the receiving radio decrypts with the record of that algorithm and key ID. So **a shared key needs the
+  same key ID on every radio**, whatever record it sits in here: if the other radios call it key 200, give it
+  key ID 200.
+- A new key gets the usual ID for its kind, which is what stock TYT radios send: **AES-256** `0xF0` plus the
+  record number (record 3 sends `0xF3`, that is 243), **ARC4** the record number. Change it whenever the other
+  radios use something else. On receive, an ID below 16 is also accepted in its other form (`3` and `0xF3`).
+- **TYT BP** sends no key ID: like TYT EP, the channel decides (see below).
 
 ### Which "EP" is which
 
@@ -250,22 +250,21 @@ Slots** (section 8) to see what is there.
 
 | Name | Key | OpenTYT |
 | --- | --- | --- |
-| **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** OpenTYT's "EP (RC4)" |
+| **MotoTRBO Enhanced Privacy** (Motorola's EP) | 40-bit (10 hex) | **Yes:** OpenTYT's "ARC4" |
 | **TYT Universal RC4** (the stock TYT firmware's RC4 mode) | 40-bit (10 hex) | **Yes:** the same scheme as MotoTRBO EP; a stock TYT in Universal RC4 and an OpenTYT radio talk to each other |
 | **TYT EP** (the stock TYT firmware's own "Privacy: Enhanced") | 128-bit (32 hex) | **Partly, as "TYT EP":** OpenTYT receives a stock TYT, but a stock TYT does not yet play OpenTYT's transmissions. A different, TYT-specific scheme, and **scrambling, not encryption** (see below) |
 
-So to talk to a stock TYT radio with RC4, set it to **Universal RC4** and use an EP (RC4) key here. A TYT EP key here
+So to talk to a stock TYT radio with RC4, set it to **Universal RC4** and use an ARC4 key here. A TYT EP key here
 lets OpenTYT **listen** to a stock TYT in its own "Enhanced" mode; talking back to it does not work yet.
 
 **About TYT EP.** Its 128-bit key only picks one fixed 49-bit pattern that every voice frame is XORed with, and the
 recipe is public, so anyone who works out that pattern hears every call on that key. Treat it as keeping casual
 listeners out, not as security; use AES-256 when it matters. It also works differently from AES and EP:
 
-- Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Key to the TYT EP slot
+- Nothing on the air marks a TYT EP call, so **the channel decides**. Set the channel's Key to the TYT EP record
   (or make it the global TX key). That channel then scrambles what it sends and descrambles **every** call it hears,
   so a clear call on it comes out garbled, as on a stock TYT with privacy on. Keep clear traffic on other channels.
-- The key-ID style does not apply to TYT EP.
-- Encrypted SMS is not available on a TYT EP slot: messages go out in clear.
+- Encrypted SMS is not available with a TYT EP or TYT BP key: messages go out in clear.
 - **Transmitting to a stock TYT does not work yet:** a stock radio shows an OpenTYT TYT EP call but plays no audio.
   Receiving from one works, with any key. BUILD.md, "TYT EP", has the details and what is still being worked out.
 
@@ -276,27 +275,30 @@ a port only if it chooses the wrong one.
 
 ![The Keys tab (simulated radio)](../MDUV380_firmware/tools/gui/docs/keys-tab.png)
 
-1. **Read All Slots.** The table shows each slot's algorithm, a check value for the copy in flash and the
-   copy in use, the key-ID style, and which slot is the **Global TX** key. The check values are 16 bits of a
-   CRC of the key, not the key; reading them never moves key bytes.
-2. **Select a slot,** then choose the **Algorithm**.
-3. **Enter the key:** type or paste it, or press **Generate** for a new random key of the chosen algorithm.
-   The field is masked; **Show** reveals it. **Keep a copy of a generated key**: every other radio that
-   shares it needs the same key in the same slot.
-4. Choose the **Key-ID style** (Auto unless you know you need another).
-5. **Write Key.** If the slot already holds a key, the app asks first. After writing, it checks the radio's
-   copy in flash and in use against the key you sent and reports **VERIFIED**, or **MISMATCH** with what
-   differed. The key field clears after a verified write.
-6. **Global TX key:** press **Set as Global TX Key** on the slot to use by default (section 9).
+1. **Read Keys.** The table shows each record's kind, key ID, name, a check value, and which record is the
+   **TX** (global TX) key. The check value is 16 bits of a CRC of the key, not the key; reading it never moves
+   key bytes, and the same key gives the same check value on any radio. Untick **Show empty** to hide unused
+   records.
+2. **Select a record,** then choose the **Kind**.
+3. **Enter the key:** type or paste it, or press **Generate** for a new random key of the chosen kind. The field
+   is masked; **Show** reveals it. **Keep a copy of a generated key**: every other radio that shares it needs it.
+4. Set the **Key ID** (it starts at the kind's usual ID; **Default** puts that back) and a **Name**.
+5. **Write.** If the record already holds a key, the app asks first. After writing, it reads the record back
+   and checks its kind, key ID, name and key, in flash and in use, and reports **VERIFIED**, or **MISMATCH**
+   with what differed. The key field clears after a verified write.
+6. **Global TX key:** press **Set as Global TX Key** on the record to use by default (section 9).
+
+To change only a record's key ID or name, select it, leave the key field empty, edit them and press **Write**:
+the stored key stays.
 
 Other buttons:
 
-- **Verify:** compares the slot with a key you type, without writing. With the field empty it shows the
-  slot's check values.
-- **Set Style Only:** changes the slot's key-ID style and keeps its key.
-- **Reveal Key:** reads the slot's key back from the radio and puts it in the key field, after asking
-  (see [section 12](#12-security-notes)).
+- **Verify:** compares the record with a key you type, by check value, without writing.
+- **Reveal Key:** reads the record's key back from the radio and puts it in the key field, after asking
+  (see [section 12](#12-security-notes)). Builds without `DMR_KEY_VIEW` do not allow it.
+- **Delete:** empties the record, after asking.
 - **Global TX Key Off:** channels set to Inherit then transmit in clear.
+- **Wipe All Keys:** erases every record, after you type `WIPE`.
 
 The console shows every command and reply. Key bytes never appear in it or in its log file: a key shows as
 `<64 hex chars hidden>`.
@@ -305,11 +307,12 @@ The console shows every command and reply. Key bytes never appear in it or in it
 
 ```sh
 cd MDUV380_firmware
-python3 tools/aes_key_tool.py --show                                         # every slot: kind, check, style
-python3 tools/aes_key_tool.py --key <64 hex> --keyid 2                       # AES-256 key into slot 2
-python3 tools/aes_key_tool.py --ep-key <10 hex> --keyid 3 --style plain      # EP key into slot 3, plain IDs
-python3 tools/aes_key_tool.py --keyid 2 --style tyt                          # change only slot 2's style
-python3 tools/aes_key_tool.py --tx-key 2                                     # global TX key = slot 2 (0 = off)
+python3 tools/aes_key_tool.py --list                                         # every record: kind, ID, name, check
+python3 tools/aes_key_tool.py --record 2 --key <64 hex>                      # AES-256 key into record 2 (ID 0xF2)
+python3 tools/aes_key_tool.py --record 3 --ep-key <10 hex> --key-id 200 --name Ops   # ARC4, key ID 200
+python3 tools/aes_key_tool.py --record 3 --key-id 7                          # change only record 3's key ID
+python3 tools/aes_key_tool.py --record 3 --delete                            # empty record 3
+python3 tools/aes_key_tool.py --tx-key 2                                     # global TX key = record 2 (0 = off)
 ```
 
 Every write is checked the same way and prints `VERIFIED`, or exits with status 1 and an explanation. Add
@@ -321,15 +324,16 @@ Every write is checked the same way and prints `VERIFIED`, or exits with status 
 Keys can also be entered on the radio itself, under **Menu > Options > Crypto** (the Crypto Keys screen).
 Green moves on to the next step; Red goes back.
 
-1. **Pick the slot** (the list shows what each holds: AES-256, ARC4, TYT EP, or `---`).
-2. **Pick the algorithm:** AES-256, ARC4 (Enhanced Privacy) or TYT EP.
-3. **AES-256 and ARC4: pick the key ID** it sends on the air: **Plain** (the slot number) or **TYT (0xF_)**
-   (`0xF0` + the slot number, as stock TYT radios send it). TYT EP skips this step: it sends no key ID. If the
-   slot already holds a key of that algorithm, **SK2 + Green** changes just the key ID and keeps the key.
-4. **Type the key** (0–9 on the keypad, Up/Down for A–F, Left/Right to move) and press Green to save.
+1. **Pick the record.** The list shows each record's name (or `Key n`) and what it holds, for example
+   `AES 243` (kind and key ID), `TBP`, or `---` when empty. The last row sets the **Global TX key**
+   (Left/Right steps through the records that hold a key).
+2. **Pick what to do:** a kind (AES-256, ARC4, TYT EP or TYT BP) to enter a new key, **Key ID** to change the
+   ID the record sends, or **View key** on builds with `DMR_KEY_VIEW`.
+3. **A new key:** type it (0–9 on the keypad, Up/Down for A–F, Left/Right to move) and press Green to save. A
+   new record gets its kind's usual key ID.
+4. **Key ID:** type the number (0–255), or Up/Down for ±1 and Left/Right for ±16, then Green.
 
-**SK2 + Green** on a slot in the list clears it. The same menu sets the **Global TX key** and, on builds with
-`DMR_KEY_VIEW` (the default), has a **View key** step that shows a stored key on screen.
+**SK2 + Green** on a record in the list empties it. Names are set from the app or `aes_key_tool.py --name`.
 
 ## 9. Choose which key each channel uses
 
@@ -341,18 +345,18 @@ while pressing Green, as in standard OpenGD77.)
 | Key | The channel uses |
 | --- | --- |
 | **Inherit** (default) | the **global TX key** |
-| **1..15** (shown with the slot's algorithm, e.g. `3 AES-256`) | that slot, whatever the global TX key is |
+| **1..64** (shown with the record's name, or its kind, e.g. `3 Ops`) | that record, whatever the global TX key is |
 | **Off** | nothing: always clear |
 
 - **One key for everything:** load it, make it the global TX key, and leave every channel on Inherit.
-- **Different keys per channel:** set each channel's Key to its slot (for example Key 1 on channel 1
+- **Different keys per channel:** set each channel's Key to its record (for example Key 1 on channel 1
   and Key 2 on channel 2). The global TX key then only covers channels left on Inherit.
 - **Clear channels next to encrypted ones:** set those channels to Off.
 
 From the computer, the same setting is `aes_channel_key.py` (channel numbers start at 1):
 
 ```sh
-python3 MDUV380_firmware/tools/aes_channel_key.py --channel 5 --slot 2     # channel 5 uses slot 2
+python3 MDUV380_firmware/tools/aes_channel_key.py --channel 5 --record 2   # channel 5 uses record 2
 python3 MDUV380_firmware/tools/aes_channel_key.py --channel 6 --clear      # channel 6 always clear
 python3 MDUV380_firmware/tools/aes_channel_key.py --channel 7 --inherit    # channel 7 follows the global key
 python3 MDUV380_firmware/tools/aes_channel_key.py --channel 5 --show
@@ -360,38 +364,38 @@ python3 MDUV380_firmware/tools/aes_channel_key.py --channel 5 --show
 
 Things to know:
 
-- **AES-256 and ARC4 receive need nothing per channel:** the radio decrypts any call whose key it holds (in
-  the slot the call names), on any channel. When it joins a call part-way through, it tries the channel's
+- **AES-256 and ARC4 receive need nothing per channel:** the radio decrypts any call whose key it holds (the
+  record with the key ID the call names), on any channel. When it joins a call part-way through, it tries the channel's
   key first.
-- **TYT EP receive does depend on the channel:** TYT EP calls name no key, so the channel's key decides
+- **TYT EP and TYT BP receive do depend on the channel:** their calls name no key, so the channel's key decides
   (see "About TYT EP" above).
 - **Encrypted SMS** (in `full` builds) follows the same rule as voice.
 - **Analog channels and the VFO** show N/A for Key.
 - **A channel with its own DMR ID** (OpenGD77's optional per-channel DMR ID) cannot have its own key: that
   feature stores the ID in the same place. It always uses the global TX key.
-- **A channel pointing at an empty slot** transmits in clear rather than garbled.
+- **A channel pointing at an empty record** transmits in clear rather than garbled.
 
 ## 10. Test with a second radio
 
-1. Load the same key into the **same slot** on both radios, and set matching channels (same frequency,
+1. Load the same key with the **same key ID** on both radios, and set matching channels (same frequency,
    colour code, time slot and talk group, as for any DMR call).
 2. Transmit from one radio and listen on the other. Clear audio means the keys match.
 3. If the receiver hears nothing or garbled noise:
-   - check both radios hold the key in the same slot: **Read All Slots** on each. The same key gives the
+   - check both radios hold the key with the same key ID: **Read Keys** on each. The same key gives the
      same check value on any radio, so the check values should match;
    - check the transmitting channel really encrypts (its Key setting, or the global TX key);
-   - with radios from other makers, try the **Plain** key-ID style on the transmitting radio.
+   - with radios from other makers, check which key ID they use for the key (some send `3` where a TYT sends
+     `0xF3`) and set the same ID here.
 
 ## 11. Updating later
 
 - Pull the latest code (`git pull`), then build and flash as in sections 4 to 6.
-- **Keys and the codeplug survive a firmware flash**: they are in the separate flash chip. Press **Read All
-  Slots** afterwards to confirm.
+- **Keys and the codeplug survive a firmware flash**: they are in the separate flash chip. Press **Read
+  Keys** afterwards to confirm.
 - **Going back to stock TYT firmware:** this loader refuses to flash TYT's own firmware files, so use TYT's
   firmware updater (a Windows program), with the radio in DFU mode as in section 5. See
-  [Stock TYT firmware and tools](#stock-tyt-firmware-and-tools) below. Because OpenTYT uses the stock key
-  table, AES-256 keys loaded here stay in place for the stock firmware. EP slots are stored in a format only
-  OpenTYT reads.
+  [Stock TYT firmware and tools](#stock-tyt-firmware-and-tools) below. OpenTYT keeps its keys in its own key
+  store, which stock firmware does not read: **enter your keys again** in the stock CPS afterwards.
 
 ### Stock TYT firmware and tools
 
@@ -430,11 +434,12 @@ Things to know:
 | The loader prints `Failed to connect to the device.` | The radio is not in DFU mode, or (Linux) the `0483:df11` udev rule is missing, or (Windows) the WinUSB driver is not bound. |
 | "Permission denied" on `/dev/ttyACM0` | The udev rule is not installed, or you have not replugged since. |
 | Build: `arm-none-eabi-gcc: command not found` | The toolchain is not on `PATH`: set the app's Toolchain field, or add its `bin` folder to `PATH`. |
-| "the radio refused the write (reply 0x2d '-'): nothing was stored" | The radio's write to its flash chip failed. Nothing changed; try again, and power-cycle the radio if it persists. |
+| "the radio refused the write: the radio's flash write failed: nothing changed" | The radio's write to its flash chip failed. Nothing changed; try again, and power-cycle the radio if it persists. |
 | `VERIFIED` is missing and a line says `MISMATCH` | The radio stored something other than the key you sent. Write the key again; if it repeats, power-cycle and retry. |
-| "no key-check reply ... firmware without command 0x8D?" | The radio runs an older build. Flash the current firmware. |
-| A key-ID style change fails with "no key-ID style support" | Older firmware again: flash the current build. |
-| Calls arrive as noise | The key is not in the same slot on both radios, or the keys differ. Compare check values (section 10). |
+| "no key store reply ... predates the key store commands" | The radio runs an older build. Flash the current firmware. |
+| "the radio refused the write (record N): ..." | The reason follows: a wrong key length, a TYT BP key of 0000, or a global TX key on an empty record. Nothing changed. |
+| The app says the key store was **written by another radio** | Its flash chip, or a full-flash backup, came from another radio: those keys cannot be read here. Load the keys again; the first write starts a fresh store. |
+| Calls arrive as noise | The key IDs differ between the radios, or the keys do. Compare key IDs and check values (section 10). |
 | The app's console shows a command but the radio does nothing | Another program may have the serial port open (a terminal, CHIRP, or a modem manager probing it). Close it and retry. |
 
 ## 14. Command reference
@@ -449,7 +454,7 @@ All paths are relative to `MDUV380_firmware/` unless they start with `./`.
 | `make -j$(nproc) PROFILE=...` | Build only, without `flash.sh` |
 | `tools/verify_codec_donor.py DONOR` | Check a codec donor |
 | `tools/opengd77_stm32_firmware_loader.py -s DONOR -f build/openuv380-10w.bin -m MD-UV380` | Flash with the loader directly |
-| `tools/aes_key_tool.py` | Load, verify and list keys; key-ID style; global TX key |
+| `tools/aes_key_tool.py` | List, load (with key ID and name), verify, delete keys; global TX key |
 | `tools/aes_channel_key.py` | A channel's Key setting |
 | `tools/dmr_reboot_dfu.py` | Send the radio to DFU mode over USB (builds with encrypted SMS) |
 | `tools/fwsym.py --check` | Check that the recorded build matches the radio |

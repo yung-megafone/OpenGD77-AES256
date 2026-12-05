@@ -111,7 +111,7 @@ static int cmdPut(const uint8_t *req, uint8_t *reply)
 	int st;
 
 	reply[0] = KS_CPS_PUT;
-	if ((c.n < 1) || (c.n > KS_CPS_PUT_MAX))
+	if ((c.n > KS_CPS_PUT_MAX) || ((c.n == 0) && (tx < 0)))   /* n = 0: set the TX record only */
 	{
 		st = KS_CPS_BAD_REQUEST;
 	}

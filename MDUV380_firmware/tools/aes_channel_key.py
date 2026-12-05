@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""Set/show per-channel AES encryption on an OpenGD77-AES radio.
+"""Set/show the key a channel transmits with on an OpenTYT radio.
 
 Each codeplug channel has an `encrypt` byte that selects the TX encryption for that
 channel (the firmware resolves it at key-up, falling back to the global TX key):
-    0      = inherit the global TX key selector (set via aes_key_store.py --tx-key)
-    1..15  = encrypt TX on this channel with that AES key slot
+    0      = inherit the global TX key (set via aes_key_tool.py --tx-key)
+    1..64  = encrypt TX on this channel with that key record (any kind)
     0xFF   = force CLEAR (unencrypted) TX on this channel, overriding the global selector
 
 AES-256 and ARC4 receive are unaffected (the radio decrypts any call whose key id is loaded, on any
-channel). TYT EP calls carry no key id, so a channel set to a TYT EP slot also descrambles with it on receive.
+channel). TYT EP calls carry no key id, so a channel set to a TYT EP record also descrambles with it on receive.
 
 The per-channel byte is honoured only when the channel does NOT use a per-channel
-"optional DMR ID" (that feature repurposes the same byte to hold the DMR ID). If a key
-slot has no key loaded, the firmware transmits in the clear (no garble).
+"optional DMR ID" (that feature repurposes the same byte to hold the DMR ID). If the key
+record holds no key, the firmware transmits in the clear (no garble).
 
 Runs over USB CDC (radio enumerates as 1fc9:0094); requires this fork's firmware.
 
 Usage:
-  aes_channel_key.py --channel N --slot K     # encrypt channel N with AES key slot K (1..15)
+  aes_channel_key.py --channel N --record K   # encrypt channel N with key record K (1..64)
   aes_channel_key.py --channel N --clear      # force clear TX on channel N (0xFF)
   aes_channel_key.py --channel N --inherit    # inherit the global TX key (0)
   aes_channel_key.py --channel N --show       # show channel N's current setting
-  aes_channel_key.py --channel N --slot 1 --port COM4
+  aes_channel_key.py --channel N --record 1 --port COM4
 """
 import argparse, sys, time
 try:
@@ -60,8 +60,8 @@ def describe(enc):
         return "inherit global TX key"
     if enc == 0xFF:
         return "force CLEAR (unencrypted)"
-    if 1 <= enc <= 15:
-        return "AES key slot %d" % enc
+    if 1 <= enc <= 64:
+        return "key record %d" % enc
     return "0x%02X (out of range -> inherit global)" % enc
 
 
@@ -70,7 +70,7 @@ def main():
     ap.add_argument("--port", default=None)
     ap.add_argument("--channel", type=int, required=True, help="channel index (1-based)")
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--slot", type=int, help="AES key slot 1..15")
+    g.add_argument("--record", "--slot", dest="slot", type=int, help="key record 1..64")
     g.add_argument("--clear", action="store_true", help="force clear TX (0xFF)")
     g.add_argument("--inherit", action="store_true", help="inherit global TX key (0)")
     g.add_argument("--show", action="store_true", help="show current setting only")
@@ -88,8 +88,8 @@ def main():
         return
 
     if args.slot is not None:
-        if not (1 <= args.slot <= 15):
-            sys.exit("--slot must be 1..15")
+        if not (1 <= args.slot <= 64):
+            sys.exit("--record must be 1..64")
         val = args.slot
     elif args.clear:
         val = 0xFF

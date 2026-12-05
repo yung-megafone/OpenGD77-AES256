@@ -1,38 +1,50 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""The Keys tab: the 15 key slots (what `aes_key_tool.py --show` prints) and per-slot write / verify / style, and the global TX key.
+"""The Keys tab: the radio's 64 key records (what `aes_key_tool.py --list` prints), and per record: write a key,
+change its on-air key ID or name, verify, reveal, delete, and the global TX key.
 
 Key text lives only in the masked field and is cleared after a verified write; the console and log get the
 command with the key replaced by its length, and the radio's 16-bit check values.
 """
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+                               QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import keys
 from . import theme
 
-COLUMNS = ["Slot", "Algorithm", "Flash check", "RAM check", "Key-ID style", "Global TX"]
-STYLE_TIPS = {
-    keys.STYLE_AUTO: "AES-256 keys send 0xF0|id (the TYT scheme), EP keys send the plain id (the default)",
-    keys.STYLE_PLAIN: "send the bare id 1..15",
-    keys.STYLE_TYT: "send 0xF0|id",
+COLUMNS = ["#", "Kind", "Key ID", "Name", "Check", "TX"]
+C_REC, C_KIND, C_ID, C_NAME, C_CHECK, C_TX = range(len(COLUMNS))
+KIND_LABELS = {
+    keys.KIND_AES: "AES-256  (64 hex)",
+    keys.KIND_EP: "ARC4  (10 hex)",
+    keys.KIND_TYT_EP: "TYT EP  (32 hex, scrambling)",
+    keys.KIND_TYT_BP: "TYT BP  (4 hex, scrambling)",
 }
+KIND_TIPS = {
+    keys.KIND_AES: "DMRA AES-256: MotoTRBO AES, TYT Universal AES-256.",
+    keys.KIND_EP: "ARC4: MotoTRBO Enhanced Privacy / DMRA ARC4, the same as the stock TYT firmware's Universal RC4. "
+                  "Not TYT's own 'TYT EP' mode.",
+    keys.KIND_TYT_EP: "TYT EP: the stock TYT firmware's own 'Privacy: Enhanced' mode. Scrambling, not encryption: "
+                      "the key picks one fixed 49-bit mask for every frame.",
+    keys.KIND_TYT_BP: "TYT Basic Privacy: a 16-bit key, scrambling. It sends no key ID on the air.",
+}
+WIPE_WORD = "WIPE"
 
 
-def _check_text(kind, chk):
-    return "%04x" % chk if kind != keys.KIND_EMPTY else "----"
+def _check_text(r):
+    return "%04x" % r.check if r.kind != keys.KIND_EMPTY else ""
 
 
 class KeysTab(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win = win
-        self.slots = {}             # slot -> SlotCheck from the last read
-        self.tx_key = None          # the slot flagged as global TX key in the radio's key table (None = not read)
-        self.busy = False
+        self.records = {}           # rec -> Record from the last read (absent = not read)
+        self.info = None            # StoreInfo from the last read
+        self.tx_key = None          # the global TX key record (None = not read)
         self._generated = None      # the last generated key, while it is still the field's text
         self._generated_seen = False
 
@@ -44,26 +56,36 @@ class KeysTab(QWidget):
         split.setHandleWidth(10)
         lay.addWidget(split)
 
-        # -- left: the slot table ----------------------------------------------------------------
+        # -- left: the record table ---------------------------------------------------------------
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(6)
         top = QHBoxLayout()
-        self.read_btn = QPushButton("Read All Slots")
-        self.read_btn.setToolTip("Ask the radio for every slot's kind and check value (aes_key_tool.py --show). "
-                                 "No key bytes are read.")
+        self.read_btn = QPushButton("Read Keys")
+        self.read_btn.setToolTip("Ask the radio for every record's kind, key ID, name and check value "
+                                 "(aes_key_tool.py --list). No key bytes are read.")
         self.read_btn.clicked.connect(self.read_all)
+        self.show_empty = QCheckBox("Show empty")
+        self.show_empty.setChecked(True)
+        self.show_empty.setToolTip("Show the records that hold no key")
+        self.show_empty.toggled.connect(lambda _: self._apply_filter())
+        top.addWidget(self.read_btn)
+        top.addWidget(self.show_empty)
+        top.addStretch(1)
+        ll.addLayout(top)
         self.read_note = QLabel("Not read yet.")
         self.read_note.setObjectName("Dim")
-        top.addWidget(self.read_btn)
-        top.addWidget(self.read_note, 1)
-        ll.addLayout(top)
+        self.read_note.setWordWrap(True)
+        ll.addWidget(self.read_note)
 
-        self.table = QTableWidget(keys.SLOT_MAX, len(COLUMNS))
+        self.table = QTableWidget(keys.REC_MAX, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.horizontalHeaderItem(5).setToolTip("The global TX key: the key channels set to Key: Inherit "
-                                                      "transmit with. Read from the TX flag in the radio's key table.")
+        self.table.horizontalHeaderItem(C_ID).setToolTip("The key ID the record is known by on the air (0..255)")
+        self.table.horizontalHeaderItem(C_CHECK).setToolTip("16 bits of CRC-32 over the key: compares keys "
+                                                            "without moving key bytes")
+        self.table.horizontalHeaderItem(C_TX).setToolTip("The global TX key: the key channels set to "
+                                                         "Key: Inherit transmit with")
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(theme.METRICS.row_h)
         self.table.setAlternatingRowColors(True)
@@ -75,7 +97,7 @@ class KeysTab(QWidget):
         hh.setStretchLastSection(False)                                # spare width stays blank, after the last column
         hh.setMinimumSectionSize(32)
         self._default_widths()
-        saved = self.win.settings.value("keys/columns")
+        saved = self.win.settings.value("keys/columns2")
         if saved:
             hh.restoreState(saved)
         self._resetting = False
@@ -84,49 +106,38 @@ class KeysTab(QWidget):
         reset = QAction("Reset Column Widths", hh)
         reset.triggered.connect(self.reset_columns)
         hh.addAction(reset)
-        self.table.itemSelectionChanged.connect(self._slot_selected)
+        self.table.itemSelectionChanged.connect(self._record_selected)
         ll.addWidget(self.table, 1)
-        note = QLabel("Check values are 16 bits of CRC-32 over the key, for the copy in flash and the copy in use "
-                      "(RAM): comparing them never moves key bytes. Global TX is the key for channels whose "
-                      "Key is Inherit; a channel set to a key slot or Off overrides it. Reveal Key reads "
-                      "a slot's key back from the radio's flash.")
-        note.setObjectName("Hint")
-        note.setWordWrap(True)
-        ll.addWidget(note)
+        bottom = QHBoxLayout()
+        self.wipe_btn = QPushButton("Wipe All Keys...")
+        self.wipe_btn.setToolTip("Erase every key in the radio (asks you to type %s first)" % WIPE_WORD)
+        self.wipe_btn.clicked.connect(self.wipe_all)
+        bottom.addStretch(1)
+        bottom.addWidget(self.wipe_btn)
+        ll.addLayout(bottom)
         split.addWidget(left)
 
-        # -- right: the selected slot ------------------------------------------------------------
+        # -- right: the selected record ------------------------------------------------------------
         right = QWidget()
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.group = QGroupBox("Slot 1")
+        self.group = QGroupBox("Record 1")
         form = QFormLayout(self.group)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(8)
 
         self.alg = QComboBox()
-        self.alg.addItem("AES-256  (64 hex)", keys.KIND_AES)
-        self.alg.addItem("EP / RC4  (10 hex)", keys.KIND_EP)
-        self.alg.addItem("TYT EP  (32 hex, scrambling)", keys.KIND_TYT_EP)
-        self.alg.setItemData(1, "Enhanced Privacy: MotoTRBO EP, the same as the stock TYT firmware's Universal RC4. "
-                                "Not TYT's own 'TYT EP' mode, which is the next choice.",
-                             Qt.ItemDataRole.ToolTipRole)
-        self.alg.setItemData(2, "TYT EP: the stock TYT firmware's own 'Privacy: Enhanced' mode. Scrambling, not "
-                                "encryption: the key picks one fixed 49-bit mask for every frame, so anyone who "
-                                "recovers the mask hears every call. A channel using it descrambles all its calls.",
-                             Qt.ItemDataRole.ToolTipRole)
-        self.alg.setToolTip("AES-256: DMRA AES, TYT Universal AES-256.\n"
-                            "EP / RC4: MotoTRBO Enhanced Privacy = TYT Universal RC4.\n"
-                            "TYT EP: the stock TYT 'Enhanced' mode (scrambling, not encryption).")
+        for i, k in enumerate(keys.KEY_KINDS):
+            self.alg.addItem(KIND_LABELS[k], k)
+            self.alg.setItemData(i, KIND_TIPS[k], Qt.ItemDataRole.ToolTipRole)
         self.alg.currentIndexChanged.connect(self._alg_changed)
-        form.addRow("Algorithm:", self.alg)
+        form.addRow("Kind:", self.alg)
 
         krow = QHBoxLayout()
         krow.setSpacing(6)
         self.key_edit = QLineEdit()
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText("key in hex")
         self.key_edit.setFont(theme.mono_font())
         self.key_edit.textChanged.connect(self._key_edited)
         self.reveal = QPushButton("Show")
@@ -134,8 +145,8 @@ class KeysTab(QWidget):
         self.reveal.setToolTip("Show or hide the key you are typing")
         self.reveal.toggled.connect(self._reveal)
         self.gen_btn = QPushButton("Generate")
-        self.gen_btn.setToolTip("Fill in a new random key for the chosen algorithm (64 hex for AES-256, 10 hex for EP), "
-                                "from the operating system's secure random source")
+        self.gen_btn.setToolTip("Fill in a new random key for the chosen kind, from the operating system's secure "
+                                "random source")
         self.gen_btn.clicked.connect(self.generate)
         krow.addWidget(self.key_edit, 1)
         krow.addWidget(self.gen_btn)
@@ -146,50 +157,61 @@ class KeysTab(QWidget):
         self.key_hint.setWordWrap(True)        # long hints wrap instead of widening the panel
         form.addRow("", self.key_hint)
 
-        srow = QHBoxLayout()
-        srow.setSpacing(16)
-        self.style_group = QButtonGroup(self)
-        for sid in (keys.STYLE_AUTO, keys.STYLE_PLAIN, keys.STYLE_TYT):
-            rb = QRadioButton(keys.STYLE_LABELS[sid])
-            rb.setToolTip(STYLE_TIPS[sid])
-            self.style_group.addButton(rb, sid)
-            srow.addWidget(rb)
-        self.style_group.button(keys.STYLE_AUTO).setChecked(True)
-        srow.addStretch(1)
-        form.addRow("Key-ID style:", srow)
+        idrow = QHBoxLayout()
+        idrow.setSpacing(6)
+        self.key_id = QSpinBox()
+        self.key_id.setRange(0, 255)
+        self.key_id.setToolTip("The key ID this record sends on the air, and that received calls are matched by")
+        self.key_id.valueChanged.connect(self._key_id_changed)
+        self.key_id_hex = QLabel("")
+        self.key_id_hex.setObjectName("Dim")
+        self.default_id_btn = QPushButton("Default")
+        self.default_id_btn.setToolTip("The usual key ID for this kind and record (AES-256 0xF0|record, "
+                                       "ARC4 the record number, TYT EP 0xF0|record)")
+        self.default_id_btn.clicked.connect(self._default_id)
+        idrow.addWidget(self.key_id)
+        idrow.addWidget(self.key_id_hex)
+        idrow.addWidget(self.default_id_btn)
+        idrow.addStretch(1)
+        form.addRow("Key ID:", idrow)
+
+        self.name_edit = QLineEdit()
+        self.name_edit.setMaxLength(keys.NAME_LEN)
+        self.name_edit.setPlaceholderText("up to %d characters" % keys.NAME_LEN)
+        self.name_edit.textChanged.connect(lambda _: self._update_buttons())
+        form.addRow("Name:", self.name_edit)
 
         b1 = QHBoxLayout()
         b1.setSpacing(6)
-        self.write_btn = QPushButton("Write Key")
+        self.write_btn = QPushButton("Write")
         self.write_btn.setDefault(True)
-        self.write_btn.setToolTip("Write the key and the chosen style to this slot, then verify it")
+        self.write_btn.setToolTip("Write this record, then verify it. With the key field empty, only the key ID "
+                                  "and name change and the stored key stays.")
         self.write_btn.clicked.connect(self.write_key)
         self.verify_btn = QPushButton("Verify")
-        self.verify_btn.setToolTip("Compare the slot with the key typed above (no write). "
-                                   "With no key typed, show the slot's check values.")
+        self.verify_btn.setToolTip("Compare the record with the key typed above, by check value (no write, "
+                                   "no key read)")
         self.verify_btn.clicked.connect(self.verify)
-        self.style_btn = QPushButton("Set Style Only")
-        self.style_btn.setToolTip("Change only this slot's key-ID style")
-        self.style_btn.clicked.connect(self.set_style)
-        b1.addWidget(self.write_btn)
-        b1.addWidget(self.verify_btn)
-        b1.addWidget(self.style_btn)
         self.reveal_key_btn = QPushButton("Reveal Key")
-        self.reveal_key_btn.setToolTip("Read this slot's key back from the radio's SPI flash and put it in the key "
-                                       "field. Asks first; the key is never written to the console or log.")
+        self.reveal_key_btn.setToolTip("Read this record's key from the radio and put it in the key field. Asks "
+                                       "first; the key is never written to the console or log.")
         self.reveal_key_btn.clicked.connect(self.reveal_key)
-        b1.addWidget(self.reveal_key_btn)
+        self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setToolTip("Empty this record (asks first)")
+        self.delete_btn.clicked.connect(self.delete_key)
+        for b in (self.write_btn, self.verify_btn, self.reveal_key_btn, self.delete_btn):
+            b1.addWidget(b)
         form.addRow(b1)
 
         b2 = QHBoxLayout()
         b2.setSpacing(6)
         self.tx_btn = QPushButton("Set as Global TX Key")
-        self.tx_btn.setToolTip("Channels set to Key: Inherit transmit with this slot (aes_key_tool.py --tx-key N). "
-                               "Channels set to a key slot or Off are not affected.")
-        self.tx_btn.clicked.connect(lambda: self.set_tx(self.current_slot()))
+        self.tx_btn.setToolTip("Channels set to Key: Inherit transmit with this record (aes_key_tool.py --tx-key N). "
+                               "Channels set to a key record or Off are not affected.")
+        self.tx_btn.clicked.connect(lambda: self.set_tx(self.current_record()))
         self.tx_off_btn = QPushButton("Global TX Key Off")
         self.tx_off_btn.setToolTip("Channels set to Key: Inherit transmit in clear (aes_key_tool.py --tx-key 0). "
-                                   "Channels set to a key slot still encrypt.")
+                                   "Channels set to a key record still encrypt.")
         self.tx_off_btn.clicked.connect(lambda: self.set_tx(0))
         b2.addWidget(self.tx_btn)
         b2.addWidget(self.tx_off_btn)
@@ -206,15 +228,21 @@ class KeysTab(QWidget):
         self.result.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         rlay.addWidget(self.result, 1)
         rl.addWidget(res, 1)
+        note = QLabel("A record holds one key, the key ID it is known by on the air, and a name. Check values "
+                      "are 16 bits of CRC-32 over the key: comparing them never moves key bytes. The global TX key "
+                      "is for channels whose Key is Inherit; a channel set to a key record or Off overrides it.")
+        note.setObjectName("Hint")
+        note.setWordWrap(True)
+        rl.addWidget(note)
         split.addWidget(right)
         self.split = split
-        split.setStretchFactor(0, 0)                                    # a wider window widens the slot panel
+        split.setStretchFactor(0, 0)                                    # a wider window widens the record panel
         split.setStretchFactor(1, 1)
         self._sized = False
 
         self._fill_table()
         self.table.selectRow(0)
-        self._key_edited()
+        self._record_selected()
         win.target_changed.connect(self._target_changed)
         win.mode_changed.connect(lambda m: self._update_buttons())
         win.jobs.busy_changed.connect(lambda b: self._update_buttons())
@@ -222,15 +250,23 @@ class KeysTab(QWidget):
             self.read_all()
 
     # -- helpers -----------------------------------------------------------------------------------
-    def current_slot(self):
+    def current_record(self):
         rows = self.table.selectionModel().selectedRows()
         return rows[0].row() + 1 if rows else 1
 
-    def current_style(self):
-        return self.style_group.checkedId()
+    def select_record(self, rec):
+        self.table.selectRow(rec - 1)
 
     def current_kind(self):
         return self.alg.currentData()
+
+    def stored(self, rec=None):
+        """The Record last read for `rec` (the selected one by default), or None if not read."""
+        return self.records.get(rec or self.current_record())
+
+    def _holds_key(self, rec=None):
+        r = self.stored(rec)
+        return r is not None and r.kind != keys.KIND_EMPTY
 
     def _reveal(self, on):
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
@@ -243,7 +279,7 @@ class KeysTab(QWidget):
         return bool(self._generated) and keys.clean_hex(self.key_edit.text()) == self._generated
 
     def generate(self, *_, quiet=False):
-        """Put a new random key for the chosen algorithm in the (masked) key field."""
+        """Put a new random key for the chosen kind in the (masked) key field."""
         kind = self.current_kind()
         text = self.key_edit.text().strip()
         if text and not self._is_generated() and not quiet:
@@ -257,16 +293,29 @@ class KeysTab(QWidget):
                          % (keys.KINDS[kind], keys.KEY_HEX_LEN[kind]))
 
     def _alg_changed(self, *_):
+        r = self.stored()
+        if r is None or r.kind != self.current_kind():       # a new kind for this record: its usual key ID
+            self.key_id.setValue(keys.default_key_id(self.current_kind(), self.current_record()))
         if self._is_generated():
-            self.generate(quiet=True)       # a generated key follows the algorithm: 64 hex <-> 10 hex
+            self.generate(quiet=True)       # a generated key follows the kind
         else:
             self._key_edited()
+
+    def _key_id_changed(self, v):
+        self.key_id_hex.setText("0x%02X" % v)
+        self._update_buttons()
+
+    def _default_id(self):
+        self.key_id.setValue(keys.default_key_id(self.current_kind(), self.current_record()))
 
     def _key_edited(self, *_):
         text = keys.clean_hex(self.key_edit.text())
         need = keys.KEY_HEX_LEN[self.current_kind()]
+        keep = self._can_keep_key()
         if not text:
-            self.key_hint.setText("%d hex characters" % need)
+            self.key_edit.setPlaceholderText("empty: keep the stored key" if keep else "key in hex")
+            self.key_hint.setText("%d hex characters%s" % (need, "; leave empty to change only the key ID and name"
+                                                           if keep else ""))
             self.key_hint.setStyleSheet("")
         elif self._is_generated():
             if self._generated_seen:
@@ -282,19 +331,38 @@ class KeysTab(QWidget):
             self.key_hint.setStyleSheet("color: %s;" % theme.status_color("ok" if not err else "warn"))
         self._update_buttons()
 
+    def _can_keep_key(self):
+        """An empty key field means "keep the stored key": only when the record holds a key of this kind."""
+        r = self.stored()
+        return r is not None and r.kind == self.current_kind()
+
+    def _write_ready(self):
+        text = self.key_edit.text().strip()
+        if keys.name_error(self.name_edit.text()):
+            return False
+        if not text:
+            return self._can_keep_key()
+        return keys.key_error(text, self.current_kind()) is None
+
     def _update_buttons(self):
         ready = not self.win.jobs.busy
-        valid = keys.key_error(self.key_edit.text(), self.current_kind()) is None
-        tyt = self.current_kind() == keys.KIND_TYT_EP
+        held = self._holds_key()
         self.read_btn.setEnabled(ready)
-        self.write_btn.setEnabled(ready and valid)
-        for b in (self.verify_btn, self.tx_btn, self.tx_off_btn, self.gen_btn, self.reveal_key_btn):
-            b.setEnabled(ready)
-        # A TYT EP call always announces 0xF0|slot: the key-ID style does not apply to it.
-        self.style_btn.setEnabled(ready and not tyt)
-        for b in self.style_group.buttons():
-            b.setEnabled(not tyt)
-            b.setToolTip("Not used by TYT EP: it always sends 0xF0|slot" if tyt else STYLE_TIPS[self.style_group.id(b)])
+        self.write_btn.setEnabled(ready and self._write_ready())
+        self.verify_btn.setEnabled(ready and bool(self.key_edit.text().strip()))
+        self.gen_btn.setEnabled(ready)
+        self.reveal_key_btn.setEnabled(ready and held and (self.info is None or self.info.can_read))
+        self.reveal_key_btn.setToolTip(self.reveal_key_btn.toolTip() if self.info is None or self.info.can_read else
+                                       "This firmware build does not read keys back (built without DMR_KEY_VIEW)")
+        self.delete_btn.setEnabled(ready and held)
+        self.tx_btn.setEnabled(ready and held)
+        self.tx_off_btn.setEnabled(ready)
+        self.wipe_btn.setEnabled(ready)
+        bp = self.current_kind() == keys.KIND_TYT_BP
+        self.key_id.setEnabled(not bp)
+        self.default_id_btn.setEnabled(not bp)
+        self.key_id.setToolTip("TYT BP sends no key ID on the air" if bp else
+                               "The key ID this record sends on the air, and that received calls are matched by")
 
     def _show_result(self, lines, state):
         """Check rows green/red by their verdict; the last line (the conclusion) in the state's color."""
@@ -329,8 +397,7 @@ class KeysTab(QWidget):
     def _default_widths(self):
         """Each column as wide as its header or its widest usual value, whichever is wider."""
         fm = self.table.fontMetrics()
-        samples = [["15"], ["AES-256", "EP (RC4)", "not read"], ["ffff", "----"], ["ffff", "----"],
-                   [keys.STYLE_LABELS[s] for s in keys.STYLE_LABELS], ["\u25cf"]]
+        samples = [["64"], ["AES-256", "TYT EP", "not read"], ["255 (0xFF)"], ["W" * 8], ["ffff"], ["●"]]
         for col, values in enumerate(samples):
             w = max(fm.horizontalAdvance(t) for t in values + [COLUMNS[col]])
             self.table.setColumnWidth(col, w + 24)
@@ -349,7 +416,7 @@ class KeysTab(QWidget):
 
     def _save_columns(self, *_):
         if not self._resetting:
-            self.win.settings.setValue("keys/columns", self.table.horizontalHeader().saveState())
+            self.win.settings.setValue("keys/columns2", self.table.horizontalHeader().saveState())
 
     def reset_columns(self):
         self._resetting = True
@@ -357,51 +424,59 @@ class KeysTab(QWidget):
             self._default_widths()
         finally:
             self._resetting = False
-        self.win.settings.remove("keys/columns")
+        self.win.settings.remove("keys/columns2")
 
     def _fill_table(self):
         p = theme.PALETTE
-        for row in range(keys.SLOT_MAX):
-            slot = row + 1
-            c = self.slots.get(slot)
-            if c is None:
-                vals = [str(slot), "not read", "", "", "", ""]
+        sel = self.current_record() if self.table.selectionModel() else 1
+        for row in range(keys.REC_MAX):
+            rec = row + 1
+            r = self.records.get(rec)
+            if r is None:
+                vals = [str(rec), "not read", "", "", "", ""]
+            elif r.kind == keys.KIND_EMPTY:
+                vals = [str(rec), "empty", "", "", "", ""]
             else:
-                vals = [str(slot), keys.KINDS.get(c.kind_flash, "?"), _check_text(c.kind_flash, c.check_flash),
-                        _check_text(c.kind_ram, c.check_ram), keys.STYLE_LABELS.get(c.style, "?"), ""]
-                if c.kind_flash == keys.KIND_TYT_EP:
-                    vals[4] = "0xF_ (fixed)"      # TYT EP always announces 0xF0|slot
-                if c.kind_ram != c.kind_flash:
-                    vals[1] += "  (in use: %s)" % keys.KINDS.get(c.kind_ram, "?")
-            if self.tx_key == slot:
-                vals[5] = "●"
+                kid = "—" if r.kind == keys.KIND_TYT_BP else keys.key_id_text(r.key_id)
+                vals = [str(rec), keys.KINDS.get(r.kind, "?"), kid, r.name, _check_text(r), ""]
+            if self.tx_key == rec:
+                vals[C_TX] = "●"
             for col, v in enumerate(vals):
                 it = QTableWidgetItem(v)
-                it.setTextAlignment((Qt.AlignmentFlag.AlignCenter if col in (0, 5) else Qt.AlignmentFlag.AlignLeft)
+                it.setTextAlignment((Qt.AlignmentFlag.AlignCenter if col in (C_REC, C_TX) else Qt.AlignmentFlag.AlignLeft)
                                     | Qt.AlignmentFlag.AlignVCenter)
-                if c is None or (col in (1, 2, 3) and not keys.occupied(c)):
+                if r is None or r.kind == keys.KIND_EMPTY:
                     it.setForeground(QColor(p.text_disabled))
-                if c is not None and col == 3 and (c.kind_ram, c.check_ram) != (c.kind_flash, c.check_flash):
-                    it.setForeground(QColor(p.error))
-                    it.setToolTip("The copy in use differs from the copy in flash")
-                if col == 5 and vals[5]:
+                if col == C_TX and vals[C_TX]:
                     it.setForeground(QColor(p.accent_strong))
-                    it.setToolTip("Selected as the global TX key from this tool")
+                    it.setToolTip("The global TX key")
                 self.table.setItem(row, col, it)
+        self._apply_filter()
+        self.select_record(sel)
 
-    def _slot_selected(self):
-        slot = self.current_slot()
-        self.group.setTitle("Slot %d" % slot)
-        c = self.slots.get(slot)
-        if c is not None:
-            if c.kind_flash in (keys.KIND_AES, keys.KIND_EP, keys.KIND_TYT_EP):
-                self.alg.setCurrentIndex(self.alg.findData(c.kind_flash))
-            btn = self.style_group.button(c.style)
-            if btn:
-                btn.setChecked(True)
+    def _apply_filter(self):
+        show = self.show_empty.isChecked()
+        for row in range(keys.REC_MAX):
+            r = self.records.get(row + 1)
+            self.table.setRowHidden(row, not show and r is not None and r.kind == keys.KIND_EMPTY)
+
+    def _record_selected(self):
+        rec = self.current_record()
+        self.group.setTitle("Record %d" % rec)
+        r = self.stored(rec)
+        self.alg.blockSignals(True)
+        if r is not None and r.kind in keys.KEY_KINDS:
+            self.alg.setCurrentIndex(self.alg.findData(r.kind))
+        self.alg.blockSignals(False)
+        self.name_edit.setText(r.name if r is not None and r.kind else "")
+        self.key_id.setValue(r.key_id if r is not None and r.kind == self.current_kind()
+                             else keys.default_key_id(self.current_kind(), rec))
+        self._key_id_changed(self.key_id.value())
+        self._key_edited()
 
     def _target_changed(self):
-        self.slots.clear()
+        self.records.clear()
+        self.info = None
         self.tx_key = None
         self._fill_table()
         self.read_note.setText("Not read yet.")
@@ -409,231 +484,250 @@ class KeysTab(QWidget):
         if self.win.simulated:
             self.read_all()
 
-    def _update_slot(self, slot, c):
-        self.slots[slot] = c
-        sel = self.current_slot()
+    def _note(self):
+        i = self.info
+        if i is None:
+            return "Not read yet."
+        text = "%d of %d records hold a key. Global TX key: %s." % (
+            i.used, i.records, "record %d" % i.tx if i.tx else "off")
+        if i.state == keys.STATE_FOREIGN:
+            text += (" The radio's key store was written by another radio (its chip ID differs): its keys cannot "
+                     "be read here. Writing a key starts the store afresh.")
+        return text
+
+    def _store_read(self, store):
+        self.info = store.info
+        self.tx_key = store.info.tx
+        self.records = {r.rec: r for r in store.records}
         self._fill_table()
-        self.table.selectRow(sel - 1)
+        self._record_selected()
+        self.read_note.setText(self._note())
+        self.read_note.setStyleSheet("color: %s;" % theme.status_color("warn")
+                                     if store.info.state == keys.STATE_FOREIGN else "")
+
+    def _refresh_after(self, svc, out):
+        """Run inside a job: the store as it is now, read with the same service."""
+        return out, svc.read_store()
 
     # -- actions -----------------------------------------------------------------------------------
     def read_all(self):
         svc = self._target()
         if not svc:
             return
-        self.win.set_status("Reading all slots...")
+        self.win.set_status("Reading the keys...")
 
-        def job():
-            checks = svc.read_all()
-            try:
-                tx = svc.read_global_tx()
-            except (keys.TableError, keys.KeyToolError) as e:
-                self.win.bus.log("warn", "could not read the global TX flag: %s" % e)
-                tx = None
-            return checks, tx
+        def done(store):
+            self._store_read(store)
+            for r in store.records:
+                if r.kind:
+                    self.win.bus.log("out", keys.kt.format_record(r, store.info.tx))
+            self.win.set_status("Read %d records (%d hold a key)" % (len(store.records), store.info.used), "ok")
 
-        def done(out):
-            checks, tx = out
-            self.tx_key = tx
-            self.slots = {i + 1: c for i, c in enumerate(checks)}
-            sel = self.current_slot()
-            self._fill_table()
-            self.table.selectRow(sel - 1)
-            used = sum(1 for c in checks if keys.occupied(c))
-            self.read_note.setText("%d of %d slots hold a key. Global TX key: %s." % (
-                used, len(checks), "unknown" if tx is None else ("slot %d" % tx if tx else "none")))
-            for i, c in enumerate(checks, 1):
-                self.win.bus.log("out", keys.check_lines(i, c))
-            self.win.set_status("Read %d slots" % len(checks), "ok")
-
-        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Reading the slots", e))
+        self.win.jobs.radio(svc.read_store, on_done=done, on_error=lambda e: self._fail("Reading the keys", e))
 
     def reveal_key(self):
-        slot = self.current_slot()
-        c = self.slots.get(slot)
-        if c is not None and not keys.occupied(c):
-            self._show_result(["slot %d holds no key: nothing to reveal" % slot], "info")
+        rec = self.current_record()
+        if not self._holds_key(rec):
+            self._show_result(["record %d holds no key: nothing to reveal" % rec], "info")
             return
         r = QMessageBox.question(
-            self, "Reveal slot %d's key?" % slot,
-            "This reads the radio's key table from its SPI flash over USB and puts slot %d's key in the key "
-            "field, in clear when you press Show.\n\nThe key is not written to the console or the log file. "
-            "Anyone who can see this screen can read it.\n\nReveal the key?" % slot)
+            self, "Reveal record %d's key?" % rec,
+            "This reads record %d's key from the radio over USB and puts it in the key field, in clear.\n\n"
+            "The key is not written to the console or the log file. Anyone who can see this screen can read it."
+            "\n\nReveal the key?" % rec)
         if r != QMessageBox.StandardButton.Yes:
             return
         svc = self._target()
         if not svc:
             return
-        self.win.set_status("Reading slot %d's key from flash..." % slot)
+        self.win.set_status("Reading record %d's key..." % rec)
 
-        def done(k):
-            if k.kind == keys.KIND_EMPTY:
-                self._show_result(["slot %d: the key table holds no key for this slot" % slot], "warn")
-                self.win.set_status("Slot %d holds no key" % slot)
+        def done(out):
+            kind, key = out
+            if kind == keys.KIND_EMPTY:
+                self._show_result(["record %d holds no key" % rec], "warn")
                 return
             self.alg.blockSignals(True)
-            self.alg.setCurrentIndex(self.alg.findData(k.kind))
+            self.alg.setCurrentIndex(self.alg.findData(kind))
             self.alg.blockSignals(False)
             self._generated = None
-            self.key_edit.setText(k.key.hex())
+            self.key_edit.setText(key.hex())
             self.reveal.setChecked(True)
-            btn = self.style_group.button(k.style)
-            if btn:
-                btn.setChecked(True)
-            c = self.slots.get(slot)
-            lines = ["slot %d: %s key read from flash (%d hex chars), style %s%s"
-                     % (slot, keys.KINDS[k.kind], len(k.key) * 2, keys.STYLE_LABELS.get(k.style, "?"),
-                        ", global TX key" if k.tx else "")]
-            if c is not None and c.check_flash != keys.kt.check16(k.key):
-                lines.append("MISMATCH: it does not match the slot's flash check %04x" % c.check_flash)
+            lines = ["record %d: %s key read from the radio (%d hex chars)" % (rec, keys.KINDS[kind], len(key) * 2)]
+            stored = self.stored(rec)
+            if stored is not None and stored.check != keys.check16(key):
+                lines.append("MISMATCH: it does not match the record's check %04x" % stored.check)
             self._show_result(lines, "info")
-            self.win.bus.log("info", "slot %d's key revealed in the window (not logged)" % slot)
-            self.win.set_status("Slot %d's key is in the key field" % slot, "ok")
+            self.win.bus.log("info", "record %d's key revealed in the window (not logged)" % rec)
+            self.win.set_status("Record %d's key is in the key field" % rec, "ok")
 
-        self.win.jobs.radio(svc.reveal, slot, on_done=done, on_error=lambda e: self._fail("Revealing slot %d" % slot, e))
+        self.win.jobs.radio(svc.reveal, rec, on_done=done, on_error=lambda e: self._fail("Revealing record %d" % rec, e))
 
     def write_key(self):
-        slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
-        if kind == keys.KIND_TYT_EP:
-            style = None                 # TYT EP has no key-ID style
-        err = keys.key_error(self.key_edit.text(), kind)
+        rec, kind = self.current_record(), self.current_kind()
+        key_text = self.key_edit.text().strip() or None
+        if key_text:
+            err = keys.key_error(key_text, kind)
+            if err:
+                self._fail("Write", err)
+                return
+        elif not self._can_keep_key():
+            self._fail("Write", "type a key: record %d holds no %s key to keep" % (rec, keys.KINDS[kind]))
+            return
+        err = keys.name_error(self.name_edit.text())
         if err:
             self._fail("Write", err)
             return
+        r = self.stored(rec)
+        if key_text and r is not None and r.kind != keys.KIND_EMPTY:
+            q = QMessageBox.warning(
+                self, "Replace record %d's key?" % rec,
+                "Record %d already holds a key:\n\n    %s  key ID %s  \"%s\"  check %04x\n\n"
+                "Writing replaces it. The old key cannot be recovered from the radio.\n\nReplace it?" % (
+                    rec, keys.KINDS.get(r.kind, "?"), keys.key_id_text(r.key_id), r.name, r.check),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+            if q != QMessageBox.StandardButton.Yes:
+                self.win.bus.log("info", "write to record %d cancelled: the record was not changed" % rec)
+                self.win.set_status("Write cancelled")
+                return
+        self._check_duplicate_id(rec, kind)
         svc = self._target()
         if not svc:
             return
-        self.win.set_status("Checking slot %d before writing..." % slot)
-
-        def checked(c):
-            self._update_slot(slot, c)
-            if keys.occupied(c):
-                r = QMessageBox.warning(
-                    self, "Overwrite slot %d?" % slot,
-                    "Slot %d already holds a key:\n\n    flash: %s  check %s\n    in use: %s  check %s\n\n"
-                    "Writing replaces it. The old key cannot be recovered from the radio.\n\nOverwrite slot %d?" % (
-                        slot, keys.KINDS.get(c.kind_flash, "?"), _check_text(c.kind_flash, c.check_flash),
-                        keys.KINDS.get(c.kind_ram, "?"), _check_text(c.kind_ram, c.check_ram), slot),
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                    QMessageBox.StandardButton.Cancel)
-                if r != QMessageBox.StandardButton.Yes:
-                    self.win.bus.log("info", "write to slot %d cancelled: the slot was not changed" % slot)
-                    self.win.set_status("Write cancelled")
-                    return
-            self._do_write(svc, slot, kind, style)
-
-        self.win.jobs.radio(svc.check_slot, slot, on_done=checked,
-                            on_error=lambda e: self._fail("Checking slot %d" % slot, e))
-
-    def _do_write(self, svc, slot, kind, style):
-        key_text = self.key_edit.text()
-        self.win.set_status("Writing %s key to slot %d..." % (keys.KINDS[kind], slot))
+        key_id = None if kind == keys.KIND_TYT_BP else self.key_id.value()
+        name = self.name_edit.text() or None
+        what = "%s key" % keys.KINDS[kind] if key_text else "key ID and name"
+        self.win.set_status("Writing record %d's %s..." % (rec, what))
 
         def job():
-            res = svc.write_key(slot, key_text, kind, style)
-            return res, svc.check_slot(slot)
+            return self._refresh_after(svc, svc.write(rec, kind, key_text, key_id, name))
 
         def done(out):
-            res, c = out
-            self._update_slot(slot, c)
-            lines = ["writing %s key to slot %d ..." % (keys.KINDS[kind], slot)] + res.lines()
+            res, store = out
+            self._store_read(store)
+            lines = ["writing record %d's %s ..." % (rec, what)] + res.lines()
             if res.ok:
-                lines.append("VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)
+                lines.append("VERIFIED: record %d holds what you sent (in flash and in use)." % rec)
                 self._generated = None
                 self.key_edit.clear()
                 self.reveal.setChecked(False)
-                self.win.bus.log("ok", "VERIFIED: slot %d holds the key you sent (in flash and in use)." % slot)
-                self.win.set_status("Slot %d written and verified" % slot, "ok")
+                self.win.bus.log("ok", lines[-1])
+                self.win.set_status("Record %d written and verified" % rec, "ok")
             else:
-                lines.append("FAILED: the radio's copy is not the key you sent.")
-                self.win.bus.log("err", "FAILED: slot %d: the radio's copy is not the key you sent." % slot)
-                self.win.set_status("Slot %d: the radio's copy is not the key you sent" % slot, "error")
+                lines.append("FAILED: the radio's copy is not what you sent.")
+                self.win.bus.log("err", "FAILED: record %d: the radio's copy is not what you sent." % rec)
+                self.win.set_status("Record %d: the radio's copy is not what you sent" % rec, "error")
             for line in res.lines():
                 self.win.bus.log("out", line)
             self._show_result(lines, "ok" if res.ok else "error")
 
-        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Writing slot %d" % slot, e))
+        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Writing record %d" % rec, e))
+
+    def _check_duplicate_id(self, rec, kind):
+        """Two records of one kind with one key ID: receive uses the lower one. Say so (it is allowed)."""
+        if kind == keys.KIND_TYT_BP:
+            return
+        kid = self.key_id.value()
+        for r in self.records.values():
+            if r.rec != rec and r.kind == kind and r.key_id == kid:
+                self.win.bus.log("warn", "record %d also has %s key ID %s: a received call with that ID uses "
+                                         "record %d" % (r.rec, keys.KINDS[kind], keys.key_id_text(kid), min(r.rec, rec)))
 
     def verify(self):
-        slot, kind, style = self.current_slot(), self.current_kind(), self.current_style()
-        if kind == keys.KIND_TYT_EP:
-            style = None
+        rec, kind = self.current_record(), self.current_kind()
         text = self.key_edit.text().strip()
-        if text:
-            err = keys.key_error(text, kind)
-            if err:
-                self._fail("Verify", err)
-                return
+        err = keys.key_error(text, kind)
+        if err:
+            self._fail("Verify", err)
+            return
         svc = self._target()
         if not svc:
             return
-        self.win.set_status("Verifying slot %d..." % slot)
+        self.win.set_status("Verifying record %d..." % rec)
 
-        def job():
-            return svc.verify(slot, text or None, kind, style if text else None), svc.check_slot(slot)
-
-        def done(out):
-            res, c = out
-            self._update_slot(slot, c)
-            if not text:
-                line = keys.check_lines(slot, c)
-                self._show_result(["slot %d (no key typed: check values only)" % slot, line], "info")
-                self.win.bus.log("out", line)
-                self.win.set_status("Slot %d checked" % slot)
-                return
-            lines = ["verifying slot %d against the key typed above ..." % slot] + res.lines()
-            lines.append("MATCH: slot %d holds this key, with this style." % slot if res.ok else
-                         "DIFFERENT: slot %d does not hold this key (or its style differs)." % slot)
-            for line in res.lines():
+        def done(res):
+            lines = ["verifying record %d against the key typed above ..." % rec] + res.lines
+            lines.append("MATCH: record %d holds this key." % rec if res.ok else
+                         "DIFFERENT: record %d does not hold this key." % rec)
+            for line in res.lines:
                 self.win.bus.log("out", line)
             self.win.bus.log("ok" if res.ok else "err", lines[-1])
             self.win.set_status(lines[-1], "ok" if res.ok else "error")
             self._show_result(lines, "ok" if res.ok else "error")
 
-        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Verifying slot %d" % slot, e))
+        self.win.jobs.radio(svc.verify, rec, text, kind, on_done=done,
+                            on_error=lambda e: self._fail("Verifying record %d" % rec, e))
 
-    def set_style(self):
-        slot, style = self.current_slot(), self.current_style()
+    def delete_key(self):
+        rec = self.current_record()
+        r = self.stored(rec)
+        if r is None or r.kind == keys.KIND_EMPTY:
+            return
+        q = QMessageBox.warning(
+            self, "Delete record %d?" % rec,
+            "Delete record %d (%s, key ID %s, \"%s\")?\n\nThe key cannot be recovered from the radio.%s" % (
+                rec, keys.KINDS.get(r.kind, "?"), keys.key_id_text(r.key_id), r.name,
+                "\n\nIt is the global TX key: channels set to Inherit will transmit in clear." if self.tx_key == rec else ""),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+        if q != QMessageBox.StandardButton.Yes:
+            return
         svc = self._target()
         if not svc:
             return
-
-        def job():
-            st, ok = svc.set_style(slot, style)
-            return st, ok, svc.check_slot(slot)
 
         def done(out):
-            st, ok, c = out
-            self._update_slot(slot, c)
-            line = "slot %d key-ID style: %s  %s" % (slot, keys.kt.STYLE_NAMES.get(st, "?"), "OK" if ok else "MISMATCH")
-            self._show_result([line], "ok" if ok else "error")
-            self.win.bus.log("ok" if ok else "err", line)
-            self.win.set_status(line, "ok" if ok else "error")
+            res, store = out
+            self._store_read(store)
+            line = "Record %d deleted." % rec if res.ok else "FAILED: record %d still holds a key." % rec
+            self._show_result(res.lines() + [line], "ok" if res.ok else "error")
+            self.win.bus.log("ok" if res.ok else "err", line)
+            self.win.set_status(line, "ok" if res.ok else "error")
 
-        self.win.jobs.radio(job, on_done=done, on_error=lambda e: self._fail("Setting the style of slot %d" % slot, e))
+        self.win.jobs.radio(lambda: self._refresh_after(svc, svc.delete(rec)), on_done=done,
+                            on_error=lambda e: self._fail("Deleting record %d" % rec, e))
 
-    def set_tx(self, slot):
-        if slot:
-            c = self.slots.get(slot)
-            if c is not None and not keys.occupied(c):
-                r = QMessageBox.question(self, "Empty slot", "Slot %d holds no key. Channels set to Inherit would transmit in clear. Make it the global TX key anyway?" % slot)
-                if r != QMessageBox.StandardButton.Yes:
-                    return
+    def set_tx(self, rec):
+        if rec and not self._holds_key(rec):
+            self._show_result(["record %d holds no key: it cannot be the global TX key" % rec], "warn")
+            return
         svc = self._target()
         if not svc:
             return
 
-        def done(_):
-            self.tx_key = slot
-            sel = self.current_slot()
-            self._fill_table()
-            self.table.selectRow(sel - 1)
-            line = ("Global TX key set to %d." % slot if slot else
+        def done(out):
+            _, store = out
+            self._store_read(store)
+            line = ("Global TX key set to record %d." % rec if rec else
                     "Global TX key off: channels set to Inherit transmit in clear.")
             self._show_result([line], "ok")
             self.win.bus.log("ok", line)
             self.win.set_status(line, "ok")
 
-        self.win.jobs.radio(svc.set_tx_key, slot, on_done=done, on_error=lambda e: self._fail("Setting the global TX key", e))
+        self.win.jobs.radio(lambda: self._refresh_after(svc, svc.set_tx_key(rec)), on_done=done,
+                            on_error=lambda e: self._fail("Setting the global TX key", e))
+
+    def wipe_all(self):
+        word, ok = QInputDialog.getText(
+            self, "Wipe every key?",
+            "This erases all %d key records and the global TX key from the radio. They cannot be recovered.\n\n"
+            "Type %s to confirm:" % (keys.REC_MAX, WIPE_WORD))
+        if not ok or word.strip() != WIPE_WORD:
+            if ok:
+                self._show_result(["Wipe cancelled: the confirmation word was not %s." % WIPE_WORD], "info")
+            return
+        svc = self._target()
+        if not svc:
+            return
+
+        def done(out):
+            _, store = out
+            self._store_read(store)
+            self._show_result(["Every key erased."], "ok")
+            self.win.bus.log("ok", "every key erased from the radio")
+            self.win.set_status("Every key erased", "ok")
+
+        self.win.jobs.radio(lambda: self._refresh_after(svc, svc.wipe()), on_done=done,
+                            on_error=lambda e: self._fail("Wiping the keys", e))
 
 
 def _html(s):

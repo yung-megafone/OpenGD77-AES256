@@ -9,7 +9,7 @@
  *        rec kind keyId flags len name[11] check_hi check_lo
  *        (check = low 16 bits of the CRC-32 of the key bytes, as CPS 0x8D; 0 for an empty record)
  *   0xC2 PUT n tx entry[n]     -> C2 status index
- *        n = 1..KS_CPS_PUT_MAX; tx = global TX record 0..64, or 0xFF to keep it.
+ *        n = 0..KS_CPS_PUT_MAX (0: only set the TX record); tx = global TX record 0..64, or 0xFF to keep it.
  *        entry (48 bytes) = rec kind keyId flags len name[11] key[32]
  *          kind 0        empty the record
  *          len 0         keep the stored key (kind must match it): change the key ID / name only
@@ -38,7 +38,7 @@
 enum
 {
 	KS_CPS_OK = 0,
-	KS_CPS_BAD_REQUEST,     /* n out of range, bad wipe magic */
+	KS_CPS_BAD_REQUEST,     /* n out of range (or 0 with no TX record), bad wipe magic */
 	KS_CPS_BAD_RECORD,      /* rec not 1..64, or the same record twice in one PUT */
 	KS_CPS_BAD_KIND,        /* unknown or reserved kind */
 	KS_CPS_BAD_LEN,         /* len is neither 0 nor the kind's key length */

@@ -1,153 +1,116 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""The key tool as a library, against the simulated radio."""
-import zlib
-
+"""core/keys.py: the key store service, against the simulated radio."""
 import pytest
 
 from opentyt_cps.core import keys
 
-AES = "11" * 32
-EP = "A1B2C3D4E5"
+AES = "3c" * 32
 
 
-def all_logged(logged):
-    return "\n".join(t for _, t in logged)
+def test_read_store_empty_radio(service):
+    s = service.read_store()
+    assert s.info.state == keys.STATE_EMPTY and s.info.used == 0 and s.info.tx == 0
+    assert len(s.records) == 64 and all(r.kind == keys.KIND_EMPTY for r in s.records)
 
 
-def test_read_all_empty_radio(service):
-    slots = service.read_all()
-    assert len(slots) == 15
-    assert all(not keys.occupied(c) for c in slots)
-
-
-def test_write_aes_verifies_flash_and_ram(service, radio):
-    res = service.write_key(2, AES, keys.KIND_AES)
+def test_write_verifies_and_uses_defaults(service, radio):
+    res = service.write(2, keys.KIND_AES, AES)
     assert res.ok
-    assert [r.copy for r in res.rows] == ["flash", "RAM"]
-    assert all(r.check == zlib.crc32(bytes.fromhex(AES)) & 0xFFFF for r in res.rows)
-    assert radio.flash[2] == (keys.KIND_AES, bytes.fromhex(AES))
-    assert keys.occupied(service.read_all()[1])
+    r = radio.records[2]
+    assert (r.kind, r.key, r.key_id, r.name) == (keys.KIND_AES, bytes.fromhex(AES), 0xF2, "2")
+    assert radio.ram[2] == (keys.KIND_AES, bytes.fromhex(AES))
 
 
-def test_write_ep_with_style(service, radio):
-    res = service.write_key(3, EP, keys.KIND_EP, keys.STYLE_TYT)
-    assert res.ok and res.style == keys.STYLE_TYT
-    assert any("style: tyt" in line and "OK" in line for line in res.lines())
-    assert radio.style[3] == keys.STYLE_TYT
+def test_write_every_kind_with_id_and_name(service, radio):
+    for rec, kind, key in ((10, keys.KIND_AES, AES), (40, keys.KIND_EP, "a1b2c3d4e5"),
+                           (41, keys.KIND_TYT_EP, "00" * 15 + "01"), (64, keys.KIND_TYT_BP, "1234")):
+        assert service.write(rec, kind, key, key_id=200 if kind != keys.KIND_TYT_BP else None, name="N%d" % rec).ok
+        assert radio.records[rec].kind == kind and radio.records[rec].name == "N%d" % rec
+    assert radio.records[40].key_id == 200
 
 
-def test_key_bytes_never_reach_the_log(service, logged):
-    secret = "a5c3" * 16
-    service.write_key(2, secret, keys.KIND_AES, keys.STYLE_PLAIN)
-    service.write_key(4, "0f1e2d3c4b", keys.KIND_EP)
-    text = all_logged(logged).replace(" ", "").lower()
-    assert "a5c3a5c3" not in text
-    assert "0f1e2d3c4b" not in text
-    assert "<32 key bytes hidden>" in all_logged(logged)
-    assert "<64 hex chars hidden>" in all_logged(logged)
-    # the check values (not secrets) are shown
-    assert "8d" in all_logged(logged)
+def test_keep_key_edit(service, radio):
+    radio.store(5, keys.KIND_AES, bytes.fromhex(AES), key_id=0xF5, name="Old")
+    assert service.write(5, keys.KIND_AES, None, key_id=9, name="New").ok
+    r = radio.records[5]
+    assert (r.key, r.key_id, r.name) == (bytes.fromhex(AES), 9, "New")
+    with pytest.raises(keys.KeyToolError, match="no key of that kind to keep"):
+        service.write(5, keys.KIND_EP, None, key_id=1)
 
 
-def test_commands_and_replies_logged(service, logged):
-    service.read_all()
-    dirs = [d for d, _ in logged]
-    assert "cmd" in dirs and ">>" in dirs and "<<" in dirs
-    assert any(t.startswith("43 00") for d, t in logged if d == ">>")      # open CPS
-    assert any(t.startswith("43 05") for d, t in logged if d == ">>")      # close CPS
+def test_key_bytes_never_reach_the_log(service, radio, logged):
+    service.write(3, keys.KIND_AES, AES)
+    service.reveal(3)
+    text = " ".join(t for _, t in logged).lower()
+    assert "3c 3c" not in text and AES not in text.replace(" ", "")
+    assert "<64 hex chars hidden>" in text and "key bytes hidden" in text
 
 
-def test_refused_write_explains(service, radio):
-    radio.behaviour = "refuse"
-    with pytest.raises(keys.KeyToolError, match="nothing was stored"):
-        service.write_key(1, AES, keys.KIND_AES)
-
-
-def test_wrong_bytes_is_a_mismatch(service, radio):
-    radio.behaviour = "wrongbytes"
-    res = service.write_key(1, AES, keys.KIND_AES)
-    assert not res.ok
-    assert all("MISMATCH" in line for line in res.lines())
-
-
-def test_old_firmware_without_0x8d(service, radio):
-    radio.behaviour = "nocheck"
-    with pytest.raises(keys.KeyToolError, match="0x8D"):
-        service.write_key(1, AES, keys.KIND_AES)
-
-
-def test_bad_key_rejected_before_any_command(service, radio):
-    with pytest.raises(keys.KeyFormatError, match="64 hex chars"):
-        service.write_key(1, "11" * 31, keys.KIND_AES)
-    with pytest.raises(keys.KeyFormatError, match="not valid hex"):
-        service.write_key(1, "zz" * 5, keys.KIND_EP)
-    with pytest.raises(keys.KeyFormatError, match="1..15"):
-        service.write_key(16, AES, keys.KIND_AES)
+def test_bad_input_rejected_before_any_command(service, radio):
+    for args, msg in (((65, keys.KIND_AES, AES), "1..64"), ((1, keys.KIND_AES, "abc"), "not valid hex"),
+                      ((1, keys.KIND_TYT_BP, "0000"), "scrambles nothing")):
+        with pytest.raises(keys.KeyFormatError, match=msg):
+            service.write(*args)
+    with pytest.raises(keys.KeyFormatError, match="0..255"):
+        service.write(1, keys.KIND_AES, AES, key_id=300)
+    with pytest.raises(keys.KeyFormatError, match="at most 11"):
+        service.write(1, keys.KIND_AES, AES, name="x" * 12)
     assert radio.commands == []
 
 
-def test_key_error_messages():
-    assert keys.key_error(AES, keys.KIND_AES) is None
-    assert keys.key_error("0x" + EP.lower(), keys.KIND_EP) is None
-    assert keys.key_error("a1 b2 c3 d4 e5", keys.KIND_EP) is None
-    assert "10 hex chars" in keys.key_error("abcd", keys.KIND_EP)
-
-
-def test_verify_without_write(service, radio):
-    service.write_key(5, AES, keys.KIND_AES)
-    n = len(radio.commands)
-    assert service.verify(5, AES, keys.KIND_AES).ok
-    assert not service.verify(5, "22" * 32, keys.KIND_AES).ok
-    c = service.verify(5)
-    assert c.kind_flash == keys.KIND_AES
-    writes = [p for p in radio.commands[n:] if p[1] in (0x80, 0x87, 0x8E, 0x81)]
-    assert writes == []
-
-
-def test_style_only_and_tx_key(service, radio):
-    st, ok = service.set_style(7, keys.STYLE_PLAIN)
-    assert ok and st == keys.STYLE_PLAIN
-    service.set_tx_key(7)
-    assert radio.tx_key == 7
-    service.set_tx_key(0)
-    assert radio.tx_key == 0
-
-
-def test_tx_key_refused(service, radio):
+def test_failed_write_and_mismatch(service, radio):
     radio.behaviour = "refuse"
-    with pytest.raises(keys.KeyToolError, match="refused the TX key"):
-        service.set_tx_key(2)
+    with pytest.raises(keys.KeyToolError, match="flash write failed"):
+        service.write(2, keys.KIND_AES, AES)
+    assert not radio.records
+    radio.behaviour = "wrongbytes"
+    res = service.write(2, keys.KIND_AES, AES)
+    assert not res.ok and any("MISMATCH" in line for line in res.lines())
 
 
-def test_show_line_matches_cli(service):
-    service.write_key(1, EP, keys.KIND_EP)
-    line = keys.check_lines(1, service.read_all()[0])
-    assert line.startswith("  slot  1  flash EP (RC4)")
-    assert line.endswith("id auto")
+def test_old_firmware(service, radio):
+    radio.behaviour = "old"
+    with pytest.raises(keys.KeyToolError, match="predates the key store"):
+        service.read_store()
+    with pytest.raises(keys.KeyToolError, match="predates the key store"):
+        service.write(2, keys.KIND_AES, AES)
+
+
+def test_verify_by_check_value(service, radio):
+    radio.store(7, keys.KIND_AES, bytes.fromhex(AES))
+    assert service.verify(7, AES, keys.KIND_AES).ok
+    res = service.verify(7, "00" * 32, keys.KIND_AES)
+    assert not res.ok and "MISMATCH" in res.lines[0]
+    assert not any(p[1:2] == b"\xc3" for p in radio.commands)        # never reads the key
+
+
+def test_tx_delete_and_wipe(service, radio):
+    radio.store(9, keys.KIND_EP, b"\1\2\3\4\5")
+    assert service.set_tx_key(9).tx == 9 and radio.tx_key == 9
+    with pytest.raises(keys.KeyToolError, match="holds a key"):
+        service.set_tx_key(10)
+    assert service.delete(9).ok and 9 not in radio.records and radio.tx_key == 0
+    radio.store(1, keys.KIND_AES, bytes(32))
+    assert service.wipe().used == 0 and not radio.records
+
+
+def test_reveal(service, radio):
+    radio.store(4, keys.KIND_TYT_BP, b"\x12\x34")
+    assert service.reveal(4) == (keys.KIND_TYT_BP, b"\x12\x34")
+    radio.can_read = False
+    with pytest.raises(keys.KeyToolError, match="DMR_KEY_VIEW"):
+        service.reveal(4)
 
 
 def test_session_always_closes(service, radio):
-    radio.behaviour = "refuse"
+    radio.behaviour = "old"
     with pytest.raises(keys.KeyToolError):
-        service.write_key(1, AES, keys.KIND_AES)
-    assert radio.commands[-1][:2] == bytes([0x43, 0x05])
+        service.read_store()
+    assert radio.commands[-1] == bytes([0x43, 5])
 
 
-def test_generate_key_per_algorithm():
-    a, b = keys.generate_key(keys.KIND_AES), keys.generate_key(keys.KIND_AES)
-    assert len(a) == 64 and a != b and keys.key_error(a, keys.KIND_AES) is None
-    e = keys.generate_key(keys.KIND_EP)
-    assert len(e) == 10 and keys.key_error(e, keys.KIND_EP) is None
-
-
-def test_tyt_ep_key(service, radio, logged):
-    key = "0011223344556677" "8899aabbccddeeff"
-    res = service.write_key(3, key, keys.KIND_TYT_EP)
-    assert res.ok and radio.flash[3] == (keys.KIND_TYT_EP, bytes.fromhex(key))
-    assert service.read_all()[2].kind_flash == keys.KIND_TYT_EP
-    assert keys.key_error("ab" * 16, keys.KIND_TYT_EP) is None
-    assert "32 hex chars" in keys.key_error("ab" * 15, keys.KIND_TYT_EP)
-    assert len(keys.generate_key(keys.KIND_TYT_EP)) == 32
-    assert any("--tyt-ep-key <32 hex chars hidden>" in t for _, t in logged)
-    assert service.reveal(3).key == bytes.fromhex(key)
+def test_generate_key_per_kind():
+    for kind, n in keys.KEY_HEX_LEN.items():
+        k = keys.generate_key(kind)
+        assert len(k) == n and keys.key_error(k, kind) is None
