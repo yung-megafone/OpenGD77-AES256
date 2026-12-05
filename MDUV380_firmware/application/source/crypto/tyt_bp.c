@@ -1,6 +1,8 @@
 /* tyt_bp.c — TYT Basic Privacy voice scrambling. See tyt_bp.h.
  *
  * tyt_bp_gamma() is adapted from x27's OpenScanner DEVOICE (tyt_bp.c, calc_tyt_gamma),
+ * used with the author's permission.
+ */
 #include "crypto/tyt_bp.h"
 
 uint16_t tyt_bp_gamma(uint16_t key)
