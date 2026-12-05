@@ -189,7 +189,7 @@ over USB, with no buttons: `python3 MDUV380_firmware/tools/dmr_reboot_dfu.py`.
 Flashing writes the firmware into the radio's processor. The radio's own settings, codeplug and keys live
 in a separate flash chip, which is not touched.
 
-- **In the app:** with a **Compatible** donor and the radio in **DFU mode**, press **Flash (Full)** and
+- **In the app:** with a **Compatible** donor and the radio in **DFU mode**, press **Flash** (it names the profile, e.g. **Flash release**) and
   confirm. It runs `flash.sh`: checks the donor, builds, merges the codec, and downloads. Two bars follow
   the download (the current block and the whole image).
 

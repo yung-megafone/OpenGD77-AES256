@@ -92,7 +92,7 @@ class FirmwareTab(QWidget):
         self.profile = QComboBox()
         self.profile.addItems(firmware.DEFAULT_PROFILES)
         self.profile.setToolTip("Build profile (make PROFILE=...). release is the default; see BUILD.md, Build flags.")
-        self.profile.currentTextChanged.connect(lambda t: self.win.settings.setValue("profile", t))
+        self.profile.currentTextChanged.connect(self._profile_changed)
         bl.addWidget(QLabel("Profile:"), 0, 0)
         bl.addWidget(self.profile, 0, 1, 1, 2)
         self.tc_edit = QLineEdit(self.win.settings.value("toolchain", "", str))
@@ -144,9 +144,9 @@ class FirmwareTab(QWidget):
         self.mode_help.setWordWrap(True)
         self.mode_help.setObjectName("Dim")
         fl.addWidget(self.mode_help)
-        self.flash_btn = QPushButton("Flash (Full)")
-        self.flash_btn.setToolTip("flash.sh DONOR PROFILE: check the donor, build, merge the codec, download over "
-                                  "DFU, then record the flashed .elf")
+        self.flash_btn = QPushButton("Flash")
+        self.flash_btn.setToolTip("flash.sh DONOR PROFILE: check the donor, build the selected profile, merge the "
+                                  "codec, download over DFU, then record the flashed .elf")
         self.flash_btn.clicked.connect(self.flash)
         self.flash_reason = QLabel("")
         self.flash_reason.setObjectName("Hint")
@@ -219,6 +219,13 @@ class FirmwareTab(QWidget):
     def _set_profile(self, name):
         i = self.profile.findText(name)
         self.profile.setCurrentIndex(i if i >= 0 else 0)
+        self._profile_changed(self.profile.currentText())
+
+    def _profile_changed(self, name):
+        if name:
+            self.win.settings.setValue("profile", name)
+        self.flash_btn.setText("Flash %s" % name if name else "Flash")
+        self.build_btn.setText("Build %s" % name if name else "Build")
 
     def _preflight(self):
         missing = firmware.preflight(firmware.environment(self.toolchain()), flash=True)

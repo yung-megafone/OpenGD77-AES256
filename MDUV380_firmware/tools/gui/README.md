@@ -89,7 +89,7 @@ reason. The donor is only ever read: the app remembers its path and never copies
 
 - **Build** runs `flash.sh --build-only PROFILE`. Set **Toolchain** to the toolchain's `bin` folder if
   `arm-none-eabi-gcc` is not on `PATH`; the tab says what is missing. **Cancel** stops a build.
-- **Flash (Full)** runs `flash.sh DONOR PROFILE` after a confirmation. It needs a compatible donor and the
+- **Flash PROFILE** (the button names the selected profile) runs `flash.sh DONOR PROFILE` after a confirmation. It needs a compatible donor and the
   radio in DFU mode (USB `0483:df11`): power the radio on while holding PTT and the top side button.
 
 While it flashes, two bars track the download (the current flash block, and the whole image), and the console

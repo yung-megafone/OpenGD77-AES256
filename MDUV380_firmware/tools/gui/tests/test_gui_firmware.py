@@ -136,3 +136,14 @@ def test_two_progress_bars(qapp, win):
     assert t.block_label.text() == "Block 0x08020000:"
     t._progress(-1, 10, 0x0800C000)                  # no total known: only the block bar
     assert not t.total_bar.isVisibleTo(t) and t.block_bar.value() == 10
+
+
+def test_buttons_name_the_selected_profile(qapp, win):
+    t = tab(win)
+    pump(qapp, win)
+    for name in ("ym", "release"):
+        if t.profile.findText(name) < 0:
+            t.profile.addItem(name)
+        t.profile.setCurrentIndex(t.profile.findText(name))
+        assert t.flash_btn.text() == "Flash %s" % name and t.build_btn.text() == "Build %s" % name
+        assert win.settings.value("profile") == name
