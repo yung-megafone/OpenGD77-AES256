@@ -17,7 +17,7 @@ in here.
 | Codeplug write and restore | `39b9747` | A write sends only the bytes that differ and saves an automatic backup first. It reads every written sector back before rebooting the radio. It never touches calibration, the radio's settings, QuickKeys or VFOs. Restore = open a backup, then write it. |
 | Radio identity editing | `39b9747` | Callsign, DMR ID and boot text, from the app. |
 
-| Display emulator | (next commit) | `tools/emu/`: the firmware's UI built for a PC. A script of key presses saves screenshots for the docs, from any profile, with a demo codeplug or a backup. |
+| Display emulator | `0bcafe0` | `tools/emu/`: the firmware's UI built for a PC. A script of key presses saves screenshots for the docs, from any profile, with a demo codeplug or a backup. |
 
 ## Done, not yet tried on the radio
 
