@@ -38,19 +38,33 @@ the radio is in **Normal mode** (keys can be loaded) or **DFU mode** (it can be 
 **Read from Radio** reads the codeplug (about 128 KB of the radio's SPI flash, in 1 KB blocks; the calibration
 data at 0x10000 is never read or written) and shows the callsign, DMR ID, boot text and four lists: **Channels**
 (sortable, with a filter), **Zones** and **TG Lists** (pick one to see its members), and **Contacts**. A channel's
-**Key** column is its key record on the Keys tab (Inherit means the global TX key).
+**Key** column is its key record on the Keys tab (Inherit means the global TX key). **Edit...** in the Radio box
+changes the callsign, DMR ID and boot text.
 
-**Save Backup** writes everything read to a `.otcp` file: the bytes of both codeplug areas with their addresses
-and a CRC-32, so a damaged file is refused when opened. **Open Backup** shows a saved one. The tab asks before
-replacing a codeplug read from the radio that has not been saved yet. The same reads and backups work from the
-command line:
+**Write to Radio** makes the radio hold the codeplug shown:
+
+1. It reads the radio and lists what will change (and how many bytes in how many 4 KB flash sectors).
+2. When you confirm, it saves the radio's codeplug as an automatic backup (`radio-before-write-DATE.otcp`, in the
+   app's data folder, `~/.local/share/OpenTYT/CPS/backups` on Linux; the console names the file).
+3. It writes only the bytes that differ. Bytes it does not send keep what the radio holds, and it never writes
+   the radio's settings or last-used channels (0x6000..0x6FFF), the QuickKeys or the VFOs.
+4. It reads every written sector back and compares it; only then does it reboot the radio, so the radio loads
+   the new codeplug. If anything differs or the radio refuses a command, it stops without rebooting and names
+   the automatic backup.
+
+To **restore** a backup, open it and Write to Radio. **Save Backup** writes everything shown to a `.otcp` file
+(both codeplug areas with their addresses and a CRC-32, so a damaged file is refused when opened). The tab asks
+before replacing a codeplug with unwritten edits, or a radio read that has not been saved. The command line does
+the same:
 
 ```sh
-python3 MDUV380_firmware/tools/codeplug.py read backup.otcp     # radio -> backup file
-python3 MDUV380_firmware/tools/codeplug.py show backup.otcp     # print a backup (or: show --radio)
+python3 MDUV380_firmware/tools/codeplug.py read backup.otcp              # radio -> backup file
+python3 MDUV380_firmware/tools/codeplug.py show backup.otcp              # print a backup (or: show --radio)
+python3 MDUV380_firmware/tools/codeplug.py write backup.otcp --dry-run   # what writing it would change
+python3 MDUV380_firmware/tools/codeplug.py write backup.otcp             # write it (asks; saves the radio first)
 ```
 
-The tab is read-only for now. Editing and writing to the radio come next.
+Channel, zone, contact and TG list editing come next.
 
 ### Keys tab
 

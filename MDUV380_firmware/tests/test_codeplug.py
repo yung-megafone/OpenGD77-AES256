@@ -184,5 +184,83 @@ expect("no read touches the calibration data", all(not (int.from_bytes(c[2:6], "
 sample = got.decode()
 expect("sample codeplug decodes", len(sample.channels) == 9 and sample.channels[6].key == 2 and sample.zones[1].channels[-1] == 131)
 
+# 7) writing to the simulated radio
+def link(r):
+    sr = r.serial_module().Serial()
+
+    class L:
+        def xfer(self, payload, want=1, timeout=1.5):
+            sr.write(payload)
+            return sr.read(want)
+    return L()
+
+
+def raises(fn, text=""):
+    try:
+        fn()
+    except cpl.CodeplugError as e:
+        return text in str(e)
+    return False
+
+
+def x_writes(r):
+    """(address, length) of every 'X' 2 the radio received."""
+    return [(int.from_bytes(c[2:6], "big"), int.from_bytes(c[6:8], "big")) for c in r.commands if c[:2] == b"X\x02"]
+
+
+r1 = FakeRadio()
+before = r1.codeplug.copy()
+want = before.copy()
+cp1 = want.decode()
+for n in range(1, 8):                               # every bank-0 channel renamed: runs over 1 KB, several sectors
+    c = cp1.channels[n]
+    c.name = "Ch %d new" % n
+    want.put_channel(c)
+want.put_channel(cpl.Channel(300, "Added", 145_500_000, 145_500_000))
+want.put_identity("AB1CDE", 7654321)
+want.write(0x6100, b"\x00" * 8)                     # settings: never written
+want.write(0x7524, b"\x00" * 4)                     # QuickKeys: never written
+want.write(cpl.ADDR_VFO_A_CHANNEL, b"\x00" * 8)     # VFO: never written
+plan = cpl.plan_write(before, want)
+expect("plan leaves settings, QuickKeys and VFOs alone",
+       not any(a < e and a + len(d) > s for a, d in plan.runs for s, e, _ in cpl.KEEP_RANGES))
+expect("plan runs stay inside one sector each", all(a // 4096 == (a + len(d) - 1) // 4096 for a, d in plan.runs))
+lines = cpl.change_lines(before.decode(), want.decode())
+expect("change summary", any("1 channel(s) added: 300 Added" in l for l in lines) and
+       any("7 channel(s) changed" in l for l in lines) and any("callsign" in l for l in lines), str(lines))
+with tempfile.TemporaryDirectory() as d:
+    bk = os.path.join(d, "before.otcp")
+    res = cpl.write_to_radio(link(r1), want, bk)
+    after = r1.codeplug.decode()
+    expect("write lands", after.callsign == "AB1CDE" and after.channels[3].name == "Ch 3 new"
+           and after.channels[300].name == "Added" and res.rebooted and r1.reboots == 1)
+    expect("only changed sectors written", sorted(r1.sectors_written) == plan.sectors, "%s %s" % (r1.sectors_written,
+                                                                                                plan.sectors))
+    expect("radio-only bytes kept", r1.codeplug.read(0x6100, 8) == before.read(0x6100, 8)
+           and r1.codeplug.read(cpl.ADDR_VFO_A_CHANNEL, 8) == before.read(cpl.ADDR_VFO_A_CHANNEL, 8))
+    expect("nothing outside the codeplug, nor the calibration", not r1.outside_writes and not r1.calibration_written)
+    expect("chunks fit the radio's buffer", all(n <= cpl.WRITE_CHUNK for _, n in x_writes(r1)))
+    expect("automatic backup is the radio before the write",
+           all(bytes(cpl.load_backup(bk).spans[s]) == bytes(before.spans[s]) for s in before.spans))
+    again = cpl.write_to_radio(link(r1), want)
+    expect("an identical write sends nothing and does not reboot", not again.plan.runs and r1.reboots == 1)
+
+    r2 = FakeRadio(behaviour="wrongbytes")
+    expect("a wrong-bytes write is caught by the read-back", raises(lambda: cpl.write_to_radio(link(r2), want, bk),
+                                                                   "different bytes"))
+    expect("and the radio is not rebooted", r2.reboots == 0)
+    r3 = FakeRadio(behaviour="refuse")
+    expect("a refused write stops with the radio's answer", raises(lambda: cpl.write_to_radio(link(r3), want), "refused"))
+    expect("and nothing is stored or rebooted", r3.reboots == 0 and not r3.sectors_written)
+
+r4 = FakeRadio()
+r4.sector = 9                                       # left prepared by an interrupted write
+cpl.write_to_radio(link(r4), want)
+expect("a stale prepared sector is recovered", r4.codeplug.decode().callsign == "AB1CDE")
+expect("calibration refused", raises(lambda: cpl._check_safe(0x10100, 16), "calibration"))
+expect("outside the spans refused", raises(lambda: cpl._check_safe(0x50000, 16), "outside"))
+moved = cpl.Image({s: b"\x00" * 10 for s in before.spans})
+expect("images with different spans refused", raises(lambda: cpl.plan_write(before, moved)))
+
 print("codeplug: %s" % ("all passed" if not fails else "%d FAILED" % fails))
 sys.exit(1 if fails else 0)

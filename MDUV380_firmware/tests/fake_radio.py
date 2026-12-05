@@ -11,12 +11,17 @@ It answers the key store commands the way the firmware does (crypto/ks_cps.c, us
   0xC4 WIPE     -> C4 status
   0x8D check    -> C 0 7 kindFlash chkFlash(2) kindRam chkRam(2) style
   'R' area 1    -> R len(2) data       SPI flash reads: the codeplug (tools/codeplug.py), 0xFF elsewhere
+  'X' 1/2/3     -> X n, or '-'          flash sector writes, as usb_com.c cpsHandleWriteCommand: prepare loads the
+                                        live sector, send-data patches it (QuickKeys bytes skipped, calibration
+                                        diverted), write stores it; any refusal resets the sector state
+  C 06 00       -> '-'                  save settings and reboot (counted in `reboots`)
 
 with the check being 16 bits of CRC-32 over the key bytes. The radio starts with sample_codeplug() loaded. `behaviour` picks a failure to reproduce:
 
   ok          a healthy radio
-  refuse      every write fails in flash (PUT status 8): nothing is stored
-  wrongbytes  writes are acknowledged but a different key is stored (the field failure the verify step catches)
+  refuse      every write fails in flash (PUT status 8, 'X' 3 answers '-'): nothing is stored
+  wrongbytes  writes are acknowledged but different bytes are stored (a different key; one flipped byte per
+              flash sector): the failure the verify steps catch
   old         a firmware without the key store commands (no reply to 0xC0..0xC4)
   silent      the radio never answers
 
@@ -65,7 +70,12 @@ class FakeRadio:
             self.tx_key = 0
             self.state = 1              # KS_INIT_EMPTY
             self.commands = []          # every payload received, for tests
-            self.codeplug = sample_codeplug()   # a codeplug Image, served to 'R' reads
+            self.codeplug = sample_codeplug()   # a codeplug Image, served to 'R' reads and changed by 'X' writes
+            self.sector = -1            # the 'X' prepared sector (-1 none, -2 calibration)
+            self.sectors_written = []   # sector numbers stored by 'X' 3, in order
+            self.calibration_written = False
+            self.outside_writes = []    # sectors stored outside the codeplug spans (a tool bug if ever non-empty)
+            self.reboots = 0
 
     # ---- helpers for tests -------------------------------------------------------------------------------
     def store(self, rec, kind, key, key_id=None, name=None):
@@ -85,9 +95,17 @@ class FakeRadio:
                 return b""
             if p[:1] == b"R" and len(p) >= 8:
                 return self._read_flash(p[1], int.from_bytes(p[2:6], "big"), int.from_bytes(p[6:8], "big"))
+            if p[:1] == b"X" and len(p) >= 2:
+                r = self._write(p, mode)
+                if r == b"-":
+                    self.sector = -1                # as the firmware: a refusal forgets the prepared sector
+                return r
             if len(p) < 2 or p[0] != CMD:
                 return b"-"
             sub = p[1]
+            if sub == 0x06 and len(p) >= 3 and p[2] == 0:
+                self.reboots += 1
+                return b"-"
             if 0xC0 <= sub <= 0xC4:
                 if mode == "old":
                     return b""
@@ -200,6 +218,68 @@ class FakeRadio:
             if lo < hi:
                 data[lo - addr:hi - addr] = buf[lo - start:hi - start]
         return b"R" + n.to_bytes(2, "big") + bytes(data)
+
+    QUICKKEYS = (0x7524, 0x7524 + 20)            # CODEPLUG_ADDR_QUICKKEYS, 10 x u16: the firmware never overwrites them
+
+    def _flash_bytes(self, addr, n):
+        out = bytearray(b"\xff" * n)
+        for start, buf in self.codeplug.spans.items():
+            lo, hi = max(addr, start), min(addr + n, start + len(buf))
+            if lo < hi:
+                out[lo - addr:hi - addr] = buf[lo - start:hi - start]
+        return out
+
+    def _write(self, p, mode):
+        op = p[1]
+        if op == 1:                                 # prepare sector: sector number, 3 bytes
+            if self.sector != -1 or len(p) < 5:
+                return b"-"
+            self.sector = int.from_bytes(p[2:5], "big")
+            if self.sector * 4096 == 0x10000:
+                self.sector_buf = None
+            else:
+                self.sector_buf = self._flash_bytes(self.sector * 4096, 4096)
+            return b"X\x01"
+        if op == 2:                                 # send data: address 4, length 2, data
+            if self.sector < 0 or len(p) < 8:
+                return b"-"
+            addr, n = int.from_bytes(p[2:6], "big"), int.from_bytes(p[6:8], "big")
+            data = p[8:8 + n]
+            if addr < 0x10200 and addr + n > 0x10000:
+                self.calibration_written = True
+                self.sector = -2
+                return b"X\x02"
+            if self.sector_buf is None:
+                return b"X\x02"
+            for i, b in enumerate(data):
+                a = addr + i
+                if self.QUICKKEYS[0] <= a < self.QUICKKEYS[1]:
+                    continue
+                if a // 4096 == self.sector:
+                    self.sector_buf[a % 4096] = b
+            return b"X\x02"
+        if op == 3:                                 # write the prepared sector
+            if self.sector == -2:
+                self.sector = -1
+                return b"X\x03"
+            if self.sector < 0:
+                return b"-"
+            if mode == "refuse":
+                return b"-"
+            sec, buf, self.sector = self.sector, bytearray(self.sector_buf), -1
+            if mode == "wrongbytes":
+                buf[0x123] ^= 0x01
+            base = sec * 4096
+            inside = False
+            for start, span in self.codeplug.spans.items():
+                if start <= base and base + 4096 <= start + len(span):
+                    span[base - start:base - start + 4096] = buf
+                    inside = True
+            if not inside:
+                self.outside_writes.append(sec)
+            self.sectors_written.append(sec)
+            return b"X\x03"
+        return b"-"
 
     def _check(self, rec):
         r = self.records.get(rec)

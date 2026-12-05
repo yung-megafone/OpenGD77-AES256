@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 yung-megafone
-"""The Codeplug tab: read the radio's codeplug, open and save backups, and browse its channels, zones, contacts
-and TG lists. Read-only for now: writing to the radio comes once reads are proven on hardware."""
+"""The Codeplug tab: read the radio's codeplug, open and save backups, browse its channels, zones, contacts and
+TG lists, edit the radio's identity, and write the codeplug back to the radio (only what differs, after an
+automatic backup, verified by reading it back)."""
 import os
 import time
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView,
+from PySide6.QtCore import QObject, QStandardPaths, Qt, Signal
+from PySide6.QtGui import QIntValidator
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
@@ -24,7 +26,7 @@ MEMBER_CT_COLUMNS = ["Contact", "Name", "ID", "Type"]
 
 
 class _Progress(QObject):
-    step = Signal(int, int)         # emitted from the radio thread, delivered on the UI thread
+    step = Signal(str, int, int)    # phase, done, total: emitted from the radio thread, delivered on the UI thread
 
 
 def _item(value, align_right=False):
@@ -75,8 +77,9 @@ class CodeplugTab(QWidget):
         self.cp = None              # its decoded form (cps.Codeplug)
         self.source = None          # where it came from, for the label
         self.saved = True           # False after a radio read until it is saved
+        self.modified = False       # edits not yet written to the radio
         self._progress = _Progress()
-        self._progress.step.connect(self._read_progress)
+        self._progress.step.connect(self._show_progress)
 
         lay = QVBoxLayout(self)
         m = theme.METRICS.margin
@@ -95,7 +98,12 @@ class CodeplugTab(QWidget):
         self.save_btn.setToolTip("Save the codeplug shown here to a backup file (.otcp): every byte read, "
                                  "including the parts this tab does not show")
         self.save_btn.clicked.connect(self.save_backup)
-        for b in (self.read_btn, self.open_btn, self.save_btn):
+        self.write_btn = QPushButton("Write to Radio...")
+        self.write_btn.setToolTip("Make the radio hold the codeplug shown here. Shows what will change first, saves "
+                                  "the radio's codeplug to an automatic backup, writes only what differs, reads it "
+                                  "back, then reboots the radio. Open a backup and write it to restore it.")
+        self.write_btn.clicked.connect(self.write_radio)
+        for b in (self.read_btn, self.write_btn, self.open_btn, self.save_btn):
             top.addWidget(b)
         top.addSpacing(10)
         self.source_label = QLabel("No codeplug loaded. Read one from the radio or open a backup.")
@@ -124,6 +132,10 @@ class CodeplugTab(QWidget):
             il.addWidget(head)
             il.addWidget(value)
         il.addStretch(1)
+        self.identity_btn = QPushButton("Edit...")
+        self.identity_btn.setToolTip("Change the callsign, DMR ID and boot text (written with Write to Radio)")
+        self.identity_btn.clicked.connect(self.edit_identity)
+        il.addWidget(self.identity_btn)
         lay.addWidget(info)
 
         self.views = QTabWidget()
@@ -165,9 +177,9 @@ class CodeplugTab(QWidget):
         self.tg_table.itemSelectionChanged.connect(self._tg_selected)
         self.views.addTab(self._pair(self.tg_table, self.tg_members), "TG Lists")
 
-        note = QLabel("Read-only for now: this tab reads and backs up the codeplug. Editing and writing to the "
-                      "radio come next. A backup holds every byte read, so it restores settings this tab does "
-                      "not show yet.")
+        note = QLabel("A backup holds every byte read, so it restores what this tab does not show yet. Writing "
+                      "never touches the calibration data, the radio's settings, QuickKeys or VFOs. Channel, zone "
+                      "and contact editing come next.")
         note.setObjectName("Hint")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -209,6 +221,8 @@ class CodeplugTab(QWidget):
         self.read_btn.setEnabled(ready)
         self.open_btn.setEnabled(ready)
         self.save_btn.setEnabled(ready and self.image is not None)
+        self.write_btn.setEnabled(ready and self.image is not None)
+        self.identity_btn.setEnabled(ready and self.image is not None)
 
     def _fail(self, what, e):
         msg = str(e) or e.__class__.__name__
@@ -227,19 +241,22 @@ class CodeplugTab(QWidget):
         self.win.set_status("Reading the codeplug...")
 
         def work():
-            img = svc.read(lambda d, t: self._progress.step.emit(d, t))
+            img = svc.read(lambda d, t: self._progress.step.emit("read", d, t))
             return img, img.decode()
 
         def done(result):
             img, cp = result
+            self.modified = False
             self.show_codeplug(img, cp, "Read from the radio at %s" % time.strftime("%H:%M:%S"), saved=False)
             self.win.set_status("Codeplug read: %s" % cps.summary(cp), "ok")
 
         self.win.jobs.radio(work, on_done=done, on_error=lambda e: self._fail("Reading the codeplug", e))
         self._update_buttons()
 
-    def _read_progress(self, done, total):
-        self.win.set_status("Reading the codeplug... %d%%" % (100 * done // total))
+    PHASES = {"read": "Reading the codeplug", "write": "Writing to the radio", "verify": "Checking the write"}
+
+    def _show_progress(self, phase, done, total):
+        self.win.set_status("%s... %d%%" % (self.PHASES.get(phase, phase), 100 * done // max(total, 1)))
 
     def open_backup(self, *_, path=None):
         if not self._may_discard():
@@ -256,6 +273,7 @@ class CodeplugTab(QWidget):
             QMessageBox.warning(self, "Open Backup", str(e))
             return
         self.win.settings.setValue("codeplug/dir", os.path.dirname(path))
+        self.modified = False
         self.show_codeplug(img, cp, "Backup: %s" % path, saved=True)
         self.win.bus.log("info", "opened codeplug backup %s: %s" % (path, cps.summary(cp)))
         self.win.set_status("Opened %s" % os.path.basename(path), "ok")
@@ -286,17 +304,94 @@ class CodeplugTab(QWidget):
         return self.win.settings.value("codeplug/dir", os.path.expanduser("~"))
 
     def _may_discard(self):
-        """A codeplug read from the radio and not saved yet: ask before replacing it."""
-        if self.saved or self.image is None:
+        """Edits not written, or a radio read not saved: ask before replacing the codeplug shown."""
+        if self.image is None or (self.saved and not self.modified):
             return True
-        r = QMessageBox.question(self, "Replace the codeplug?", "The codeplug read from the radio has not been "
-                                 "saved to a backup. Replace it anyway?")
+        why = ("It has edits that are not written to the radio." if self.modified else
+               "The codeplug read from the radio has not been saved to a backup.")
+        r = QMessageBox.question(self, "Replace the codeplug?", why + " Replace it anyway?")
         return r == QMessageBox.StandardButton.Yes
+
+    def backup_dir(self):
+        d = self.win.settings.value("codeplug/backup_dir", "", str)
+        if not d:
+            base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation) or \
+                os.path.expanduser("~/.opentyt-cps")
+            d = os.path.join(base, "backups")
+        return d
+
+    # -- editing and writing -----------------------------------------------------------------------
+    def _edited(self, image, what):
+        self.image, self.cp, self.modified = image, image.decode(), True
+        base = self.source.split("  ·  ")[0] if self.source else "Codeplug"
+        self.show_codeplug(self.image, self.cp, base, saved=self.saved)
+        self.win.bus.log("info", "edited %s (not written to the radio yet)" % what)
+        self.win.set_status("Edited %s. Write to Radio sends it." % what, "warn")
+
+    def edit_identity(self):
+        if self.cp is None:
+            return
+        dlg = IdentityDialog(self, self.cp)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        v = dlg.values()
+        if v == (self.cp.callsign, str(self.cp.dmr_id), self.cp.boot_line1, self.cp.boot_line2):
+            return
+        self._edited(cps.set_identity(self.image, *v), "the radio identity")
+
+    def write_radio(self):
+        if self.image is None:
+            return
+        try:
+            svc = cps.CodeplugService(self.win.target(), log=self.win.bus.log)
+        except keys.KeyToolError as e:
+            self._fail("Radio", e)
+            return
+        new = self.image
+        self.win.set_status("Comparing with the radio...")
+        self.win.jobs.radio(svc.preview, new, on_done=lambda pv: self._confirm_write(svc, new, pv),
+                            on_error=lambda e: self._fail("Reading the radio", e))
+        self._update_buttons()
+
+    def _confirm_write(self, svc, new, pv):
+        if not pv.nbytes:
+            self.win.set_status("The radio already holds this codeplug: nothing to write.", "ok")
+            QMessageBox.information(self, "Write to Radio", "The radio already holds this codeplug. Nothing to write.")
+            return
+        backup = cps.backup_name(self.backup_dir())
+        lines = pv.lines or ["(only bytes this tab does not show)"]
+        text = ("%d bytes in %d flash sector(s) will change:\n\n%s\n\nThe radio's codeplug is saved to\n%s\n"
+                "first. After the write it is read back and checked, then the radio reboots.\n\nWrite to the radio?"
+                % (pv.nbytes, pv.nsectors, "\n".join("  • " + l for l in lines), backup))
+        r = QMessageBox.question(self, "Write to Radio", text)
+        if r != QMessageBox.StandardButton.Yes:
+            self.win.set_status("Nothing written.")
+            return
+
+        def done(res):
+            self.modified = False
+            when = time.strftime("%H:%M:%S")
+            self.show_codeplug(new, new.decode(), "Written to the radio at %s" % when, saved=True)
+            self.win.set_status("Written and verified (%d bytes). The radio is rebooting." % res.plan.nbytes, "ok")
+
+        def failed(e):
+            self._fail("Writing to the radio", e)
+            QMessageBox.critical(self, "Write to Radio", "%s\n\nThe radio's codeplug before the write: %s" % (e, backup))
+
+        self.win.set_status("Writing to the radio...")
+        self.win.jobs.radio(svc.write, new, backup, lambda ph, d, t: self._progress.step.emit(ph, d, t),
+                            on_done=done, on_error=failed)
+        self._update_buttons()
 
     # -- display -----------------------------------------------------------------------------------
     def show_codeplug(self, image, cp, source, saved):
         self.image, self.cp, self.source, self.saved = image, cp, source, saved
-        self.source_label.setText(source + ("" if saved else "  ·  not saved to a backup yet"))
+        notes = []
+        if self.modified:
+            notes.append("edited, not written to the radio")
+        elif not saved:
+            notes.append("not saved to a backup yet")
+        self.source_label.setText("  ·  ".join([source] + notes))
         self.callsign.setText(cp.callsign or "-")
         self.dmr_id.setText(str(cp.dmr_id) if cp.dmr_id else "-")
         self.boot.setText(" / ".join(t for t in (cp.boot_line1, cp.boot_line2) if t) or "-")
@@ -359,3 +454,47 @@ class CodeplugTab(QWidget):
             ct = self.cp.contacts.get(c)
             rows.append([c, cps.contact_text(self.cp, c), ct.dmr_id if ct else "", ct.call_type_text if ct else ""])
         _fill(self.tg_members, rows, right_cols=(0, 2))
+
+
+class IdentityDialog(QDialog):
+    """Callsign, DMR ID and the two boot text lines."""
+
+    def __init__(self, parent, cp):
+        super().__init__(parent)
+        self.setWindowTitle("Radio Identity")
+        lay = QVBoxLayout(self)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.callsign = QLineEdit(cp.callsign)
+        self.callsign.setMaxLength(cps.CALLSIGN_LEN)
+        self.dmr_id = QLineEdit(str(cp.dmr_id) if cp.dmr_id else "")
+        self.dmr_id.setValidator(QIntValidator(1, cps.DMR_ID_MAX, self))
+        self.line1 = QLineEdit(cp.boot_line1)
+        self.line2 = QLineEdit(cp.boot_line2)
+        for e in (self.line1, self.line2):
+            e.setMaxLength(cps.BOOT_LEN)
+        form.addRow("Callsign:", self.callsign)
+        form.addRow("DMR ID:", self.dmr_id)
+        form.addRow("Boot text line 1:", self.line1)
+        form.addRow("Boot text line 2:", self.line2)
+        lay.addLayout(form)
+        self.errors = QLabel("")
+        self.errors.setObjectName("Hint")
+        self.errors.setWordWrap(True)
+        lay.addWidget(self.errors)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        lay.addWidget(self.buttons)
+        for e in (self.callsign, self.dmr_id, self.line1, self.line2):
+            e.textChanged.connect(self._check)
+        self._check()
+
+    def values(self):
+        return (self.callsign.text(), self.dmr_id.text().strip(), self.line1.text(), self.line2.text())
+
+    def _check(self, *_):
+        errs = cps.identity_errors(*self.values())
+        self.errors.setText("\n".join(errs))
+        self.errors.setStyleSheet("color: %s;" % theme.status_color("warn") if errs else "")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(not errs)

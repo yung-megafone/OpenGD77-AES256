@@ -5,6 +5,7 @@ the radio, and backup files. The OpenTYT CPS (tools/gui) is built on this module
   python3 codeplug.py read backup.otcp [--port COM4]   # read the codeplug from the radio into a backup file
   python3 codeplug.py show backup.otcp                 # print what a backup holds
   python3 codeplug.py show --radio                     # read the radio and print it (no file)
+  python3 codeplug.py write backup.otcp [--dry-run]    # make the radio hold a backup (saves the radio's first)
 
 Layout (application/source/functions/codeplug.c; MD-UV380 family). The codeplug uses two address spaces, both
 in the 16 MB SPI flash:
@@ -359,7 +360,11 @@ class Image:
 
     @staticmethod
     def phys(addr, space):
-        return addr if space == "eeprom" else addr + FLASH_ADDRESS_OFFSET
+        """space: "eeprom" (physical = addr), "flash" (+ FLASH_ADDRESS_OFFSET) or "phys" (already physical)."""
+        return addr + FLASH_ADDRESS_OFFSET if space == "flash" else addr
+
+    def copy(self):
+        return Image({s: bytes(b) for s, b in self.spans.items()})
 
     def _locate(self, phys, n):
         for s, buf in self.spans.items():
@@ -476,6 +481,10 @@ class Image:
             inuse[i // 8] |= 1 << (i % 8)
         self.write(ADDR_EX_ZONE_INUSE, bytes(inuse))
 
+    def put_boot_text(self, line1, line2):
+        self.write(ADDR_BOOT_LINE1, text_encode(line1, 16))
+        self.write(ADDR_BOOT_LINE2, text_encode(line2, 16))
+
     def put_identity(self, callsign, dmr_id):
         self.write(ADDR_USER_CALLSIGN, text_encode(callsign, CALLSIGN_LEN))
         self.write(ADDR_USER_DMRID, int2bcd(dmr_id).to_bytes(4, "big"))
@@ -547,6 +556,217 @@ def read_image(radio, progress=None):
     return img
 
 
+# ---- writing ---------------------------------------------------------------------------------------------
+# A write makes the radio's codeplug equal to an image. It always starts from a fresh read of the radio (the
+# "base", also saved as the automatic backup), sends only the bytes that differ, sector by sector, through the
+# firmware's flash protocol (usb_com.c cpsHandleWriteCommand):
+#
+#   'X' 1 sector(3 BE)                  prepare: the radio loads the live 4 KB sector into its buffer
+#   'X' 2 addr(4 BE) len(2 BE) data     send data: patches those bytes of the buffer (only within the sector)
+#   'X' 3                               write: erase the sector and program the buffer
+#
+# each answered by 'X' n, or '-' (refused; the radio forgets the prepared sector). Because the radio starts
+# from its live sector, bytes we do not send keep whatever the radio holds now. Then every written sector is
+# read back and compared, and only then is the radio told to save its settings and reboot ('C' 6 0), which
+# reloads its channel, zone and contact caches, as the OpenGD77 CPS does after a write.
+
+# Physical ranges a write never sends, even when the image differs there: (start, end, why).
+KEEP_RANGES = (
+    (0x6000, 0x7000, "last-used channels and the radio's settings"),
+    (0x7524, 0x7524 + 20, "the QuickKeys (the firmware refuses to overwrite them)"),
+    (ADDR_VFO_A_CHANNEL, ADDR_VFO_A_CHANNEL + 2 * CHANNEL_SIZE, "VFO A and B (the radio saves them from RAM at "
+                                                               "reboot)"),
+)
+CALIBRATION = (0x10000, 0x10200)
+SECTOR = 4096
+WRITE_CHUNK = 1024          # data bytes per 'X' 2 (the firmware's buffer takes up to 2040)
+MERGE_GAP = 32              # runs closer than this go in one 'X' 2 (the gap's bytes are the radio's own)
+
+
+@dataclass
+class WritePlan:
+    runs: list              # [(physical address, bytes)], each inside one sector, outside KEEP_RANGES
+    base: "Image"           # the radio's codeplug the runs were computed against
+    new: "Image"
+
+    @property
+    def sectors(self):
+        return sorted({a // SECTOR for a, _ in self.runs})
+
+    @property
+    def nbytes(self):
+        return sum(len(d) for _, d in self.runs)
+
+    def expected_sector(self, sector):
+        """What `sector` must hold after the write: the base, patched with the runs."""
+        a0 = sector * SECTOR
+        buf = bytearray(self.base.read(a0, SECTOR, "phys"))
+        for a, d in self.runs:
+            if a // SECTOR == sector:
+                buf[a - a0:a - a0 + len(d)] = d
+        return bytes(buf)
+
+
+def _kept(a):
+    return any(s <= a < e for s, e, _ in KEEP_RANGES)
+
+
+def plan_write(base, new, keep=True):
+    """The bytes to send to make a radio holding `base` hold `new`. -> WritePlan."""
+    runs = []
+    for start, nb in new.spans.items():
+        ob = base.spans[start]
+        if len(ob) != len(nb):
+            raise CodeplugError("the images have different spans")
+        diff = []
+        for blk in range(0, len(nb), 256):
+            if nb[blk:blk + 256] != ob[blk:blk + 256]:
+                diff.extend(i for i in range(blk, min(blk + 256, len(nb))) if nb[i] != ob[i]
+                            and not (keep and _kept(start + i)))
+        run = None
+        for i in diff:
+            a = start + i
+            if run and a // SECTOR == run[0] // SECTOR and a - run[1] <= MERGE_GAP and \
+                    not any(_kept(x) for x in range(run[1], a)):
+                run[1] = a + 1
+            else:
+                if run:
+                    runs.append(run)
+                run = [a, a + 1]
+        if run:
+            runs.append(run)
+    out = [(a, bytes(new.read(a, e - a, "phys"))) for a, e in runs]
+    for a, d in out:
+        _check_safe(a, len(d))
+    return WritePlan(out, base, new)
+
+
+def _check_safe(addr, n):
+    """Refuse, before anything is sent, a write outside the codeplug spans or into the calibration data."""
+    if addr < CALIBRATION[1] and addr + n > CALIBRATION[0]:
+        raise CodeplugError("refusing to write the calibration data (0x%X)" % addr)
+    if not any(s <= addr and addr + n <= e for s, e in SPANS):
+        raise CodeplugError("refusing to write 0x%X..0x%X: outside the codeplug" % (addr, addr + n))
+
+
+def _expect(radio, payload, want, what, timeout=2.0):
+    r = radio.xfer(payload, want=len(want), timeout=timeout)
+    if r != want:
+        raise CodeplugError("the radio refused %s (answered %s)" % (what, r.hex() or "nothing"))
+
+
+def write_plan(radio, plan, progress=None):
+    """Send `plan` to the radio, sector by sector. progress(done_bytes, total_bytes)."""
+    total, done = plan.nbytes, 0
+    for sector in plan.sectors:
+        what = "to prepare flash sector 0x%05X" % (sector * SECTOR)
+        try:
+            _expect(radio, b"X\x01" + sector.to_bytes(3, "big"), b"X\x01", what)
+        except CodeplugError:       # a prepared sector left over from an interrupted write: that refusal cleared it
+            _expect(radio, b"X\x01" + sector.to_bytes(3, "big"), b"X\x01", what)
+        for a, d in plan.runs:
+            if a // SECTOR != sector:
+                continue
+            for k in range(0, len(d), WRITE_CHUNK):
+                chunk = d[k:k + WRITE_CHUNK]
+                _expect(radio, b"X\x02" + (a + k).to_bytes(4, "big") + len(chunk).to_bytes(2, "big") + chunk,
+                        b"X\x02", "data for 0x%05X" % (a + k))
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+        _expect(radio, b"X\x03", b"X\x03", "to write flash sector 0x%05X" % (sector * SECTOR), timeout=6.0)
+
+
+def read_phys(radio, addr, n):
+    out = bytearray()
+    while len(out) < n:
+        k = min(READ_CHUNK, n - len(out))
+        a = addr + len(out)
+        r = radio.xfer(b"R" + bytes([AREA_FLASH]) + a.to_bytes(4, "big") + k.to_bytes(2, "big"), want=3 + k,
+                       timeout=3.0)
+        if len(r) < 3 + k or r[:1] != b"R":
+            raise CodeplugError("the radio did not return flash 0x%X (+%d): got %d bytes" % (a, k, len(r)))
+        out += r[3:3 + k]
+    return bytes(out)
+
+
+def verify_plan(radio, plan, progress=None):
+    """Read every written sector back. -> [(address, expected byte, read byte)] of the first mismatches."""
+    bad = []
+    for i, sector in enumerate(plan.sectors):
+        got = read_phys(radio, sector * SECTOR, SECTOR)
+        want = plan.expected_sector(sector)
+        bad += [(sector * SECTOR + k, want[k], got[k]) for k in range(SECTOR) if got[k] != want[k]][:4]
+        if progress:
+            progress(i + 1, len(plan.sectors))
+    return bad
+
+
+def reboot(radio):
+    """'C' 6 0: the radio saves its settings and reboots, reloading the codeplug (it answers '-')."""
+    radio.xfer(bytes([0x43, 0x06, 0x00]), want=1, timeout=1.0)
+
+
+@dataclass
+class WriteResult:
+    plan: WritePlan
+    backup: str             # the automatic backup of the radio's codeplug before the write (None: not saved)
+    rebooted: bool
+
+
+def write_to_radio(radio, new, backup_path=None, progress=None, do_reboot=True, base=None):
+    """Make the radio's codeplug equal to `new`. progress(phase, done, total), phase "read" / "write" / "verify".
+
+    Reads the radio first (or uses `base`, read in this same session) and saves that as `backup_path` (if given)
+    before anything is written. Nothing to
+    change: nothing is written and the radio is not rebooted. CodeplugError when the radio refuses a command or
+    the read-back differs; the radio is then not rebooted, and the backup holds what it had before."""
+    p = (lambda ph: (lambda d, t: progress(ph, d, t))) if progress else (lambda ph: None)
+    if base is None:
+        base = read_image(radio, p("read"))
+    if backup_path:
+        save_backup(base, backup_path)
+    plan = plan_write(base, new)
+    if not plan.runs:
+        return WriteResult(plan, backup_path, False)
+    write_plan(radio, plan, p("write"))
+    bad = verify_plan(radio, plan, p("verify"))
+    if bad:
+        raise CodeplugError("the radio holds different bytes after the write (first at 0x%05X: wrote %02x, read "
+                            "%02x). The radio was not rebooted; its codeplug before the write is in %s" % (
+                                bad[0][0], bad[0][1], bad[0][2], backup_path or "the image read first"))
+    if do_reboot:
+        reboot(radio)
+    return WriteResult(plan, backup_path, do_reboot)
+
+
+def change_lines(old, new):
+    """What a write changes, in words: decoded `old` and `new` Codeplugs -> [str]."""
+    out = []
+    for what, a, b in (("callsign", old.callsign, new.callsign), ("DMR ID", old.dmr_id, new.dmr_id),
+                       ("boot text line 1", old.boot_line1, new.boot_line1),
+                       ("boot text line 2", old.boot_line2, new.boot_line2)):
+        if a != b:
+            out.append("%s: %r -> %r" % (what, a, b))
+
+    def records(kind, olds, news, key, label):
+        added = [n for n in news if n not in olds]
+        removed = [n for n in olds if n not in news]
+        changed = [n for n in news if n in olds and key(olds[n]) != key(news[n])]
+        for verb, ns, src in (("added", added, news), ("changed", changed, news), ("deleted", removed, olds)):
+            if ns:
+                names = ", ".join("%s %s" % (n, label(src[n])) for n in ns[:6]) + (" ..." if len(ns) > 6 else "")
+                out.append("%d %s %s: %s" % (len(ns), kind, verb, names))
+
+    records("channel(s)", old.channels, new.channels, lambda c: c.encode(), lambda c: c.name)
+    records("contact(s)", old.contacts, new.contacts, lambda c: c.encode(), lambda c: c.name)
+    records("TG list(s)", old.tg_lists, new.tg_lists, lambda g: (g.name, g.contacts), lambda g: g.name)
+    oz = {z.number: z for z in old.zones}
+    nz = {z.number: z for z in new.zones}
+    records("zone(s)", oz, nz, lambda z: (z.name, z.channels), lambda z: z.name)
+    return out
+
+
 # ---- command line ----------------------------------------------------------------------------------------
 
 def summary_lines(cp):
@@ -578,17 +798,55 @@ def _radio_session(port):
     return kt.session(port)
 
 
+def _cli_write(a):
+    import os
+    new = load_backup(a.file)
+    backup = a.backup or os.path.join(os.path.dirname(os.path.abspath(a.file)),
+                                      time.strftime("radio-before-write-%Y%m%d-%H%M%S.otcp"))
+    with _radio_session(a.port) as radio:
+        print("reading the radio ...")
+        base = read_image(radio)
+        plan = plan_write(base, new)
+        lines = change_lines(base.decode(), new.decode())
+        if not plan.runs:
+            print("the radio already holds this codeplug: nothing to write")
+            return 0
+        print("%d bytes in %d flash sector(s) differ:" % (plan.nbytes, len(plan.sectors)))
+        for line in lines or ["  (bytes this tool does not decode)"]:
+            print("  " + line)
+        if a.dry_run:
+            return 0
+        if not a.yes and input("write to the radio? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("nothing written")
+            return 1
+        res = write_to_radio(radio, new, backup, base=base,
+                             progress=lambda ph, d, t: print("\r  %-6s %3d%%" % (ph, 100 * d // t), end="", flush=True))
+        print("\r  written and verified; the radio is rebooting")
+        print("the radio's codeplug before the write: %s" % res.backup)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("read", help="read the codeplug from the radio into a backup file")
     r.add_argument("file")
     r.add_argument("--port")
+    w = sub.add_parser("write", help="write a backup to the radio (only what differs; reads and saves the radio's "
+                                     "codeplug first)")
+    w.add_argument("file")
+    w.add_argument("--port")
+    w.add_argument("--backup", help="where to save the radio's codeplug before writing "
+                                    "(default: radio-before-write-DATE.otcp next to FILE)")
+    w.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
+    w.add_argument("--yes", action="store_true", help="do not ask before writing")
     s = sub.add_parser("show", help="print a backup, or the radio's codeplug")
     s.add_argument("file", nargs="?")
     s.add_argument("--radio", action="store_true")
     s.add_argument("--port")
     a = ap.parse_args()
+    if a.cmd == "write":
+        return _cli_write(a)
     if a.cmd == "read" or (a.cmd == "show" and a.radio):
         t0 = time.time()
         with _radio_session(a.port) as radio:
@@ -606,4 +864,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

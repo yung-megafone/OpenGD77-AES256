@@ -4,8 +4,13 @@
 
 Reading needs only the CPS 'R' command on SPI flash, so it works on any OpenGD77-based firmware. A read is
 about 128 KB in 1 KB blocks: the console gets one line per command, not one per block.
+
+Writing (codeplug.write_to_radio) reads the radio again, saves that as an automatic backup, sends only the bytes
+that differ ('X' sector writes), reads every written sector back, and reboots the radio.
 """
+import os
 import time
+from collections import namedtuple
 
 from . import keys, paths
 
@@ -17,6 +22,12 @@ Channel = cpl.Channel
 CodeplugError = cpl.CodeplugError
 BACKUP_SUFFIX = ".otcp"
 BACKUP_FILTER = "OpenTYT codeplug backup (*.otcp);;All files (*)"
+CALLSIGN_LEN = cpl.CALLSIGN_LEN
+BOOT_LEN = 16
+DMR_ID_MAX = 16777215
+
+Preview = namedtuple("Preview", "lines nbytes nsectors")
+Preview.__doc__ = "What a write would change: words, and how many bytes in how many flash sectors."
 
 
 class CodeplugService:
@@ -40,6 +51,72 @@ class CodeplugService:
             total // 1024, time.time() - t0, cpl.EEPROM_SPAN[0], cpl.EEPROM_SPAN[1] - 1,
             cpl.FLASH_SPAN[0], cpl.FLASH_SPAN[1] - 1))
         return img
+
+    def _session(self):
+        r = keys.kt.session(self.target.port, log=self.log, serial_module=self.target.serial_module)
+        return r
+
+    def preview(self, new):
+        """Read the radio and compare it with `new`. Nothing is written. -> Preview."""
+        port = "<simulated>" if self.target.simulated else self.target.port
+        self.log("cmd", "codeplug.py write --dry-run --port %s" % port)
+        with self._session() as r:
+            r.log = None
+            try:
+                base = cpl.read_image(r)
+            finally:
+                r.log = self.log
+        plan = cpl.plan_write(base, new)
+        return Preview(cpl.change_lines(base.decode(), new.decode()), plan.nbytes, len(plan.sectors))
+
+    def write(self, new, backup_path, progress=None):
+        """Write `new` to the radio (see the module notes). progress(phase, done, total). -> codeplug.WriteResult."""
+        port = "<simulated>" if self.target.simulated else self.target.port
+        self.log("cmd", "codeplug.py write --port %s --backup %s" % (port, backup_path))
+        os.makedirs(os.path.dirname(backup_path) or ".", exist_ok=True)
+        t0 = time.time()
+        with self._session() as r:
+            r.log = None                            # hundreds of block reads and writes: summarised below
+            try:
+                res = cpl.write_to_radio(r, new, backup_path, progress)
+            finally:
+                r.log = self.log
+        if res.plan.runs:
+            self.log("info", "saved the radio's codeplug before the write: %s" % backup_path)
+            self.log("info", "wrote %d bytes in %d flash sector(s) (%s), read them back: identical. %.1f s" % (
+                res.plan.nbytes, len(res.plan.sectors), ", ".join("0x%05X" % (x * cpl.SECTOR) for x in
+                                                                  res.plan.sectors), time.time() - t0))
+            self.log("info", "the radio is rebooting to load the new codeplug")
+        else:
+            self.log("info", "the radio already holds this codeplug: nothing written")
+        return res
+
+
+def backup_name(directory):
+    return os.path.join(directory, time.strftime("radio-before-write-%Y%m%d-%H%M%S") + BACKUP_SUFFIX)
+
+
+def identity_errors(callsign, dmr_id_text, line1, line2):
+    """-> [str], empty when the values can be written."""
+    errs = []
+    for what, text, n in (("Callsign", callsign, CALLSIGN_LEN), ("Boot line 1", line1, BOOT_LEN),
+                          ("Boot line 2", line2, BOOT_LEN)):
+        if len(text) > n:
+            errs.append("%s: at most %d characters" % (what, n))
+        if any(not 0x20 <= ord(ch) < 0x7F for ch in text):
+            errs.append("%s: plain ASCII letters, digits and punctuation only" % what)
+    t = dmr_id_text.strip()
+    if not t.isdigit() or not 1 <= int(t) <= DMR_ID_MAX:
+        errs.append("DMR ID: a number from 1 to %d" % DMR_ID_MAX)
+    return errs
+
+
+def set_identity(image, callsign, dmr_id, line1, line2):
+    """A copy of `image` with the identity changed."""
+    out = image.copy()
+    out.put_identity(callsign, int(dmr_id))
+    out.put_boot_text(line1, line2)
+    return out
 
 
 def open_backup(path):
