@@ -41,6 +41,14 @@ data at 0x10000 is never read or written) and shows the callsign, DMR ID, boot t
 **Key** column is its key record on the Keys tab (Inherit means the global TX key). **Edit...** in the Radio box
 changes the callsign, DMR ID and boot text.
 
+The **channel editor** beside the Channels table edits the selected channel: name, mode, RX and TX frequency,
+power, TX timeout, RX only / VOX / scan skips, and for FM the tones and bandwidth, for DMR the colour code,
+timeslot, contact, TG list and key record. It accepts only what the radio does: frequencies in its bands
+(127-178, 190-282 and 380-564 MHz) and the 50 CTCSS tones and 83 DCS codes it offers. **Apply** puts the
+changes in the codeplug shown; **New**, **Duplicate** and **Delete** use the first free channel number, and
+deleting a channel also takes it out of its zones. Nothing reaches the radio until **Write to Radio**. After a
+write that changes channels 1..128 the radio returns to the All Channels zone, as with the OpenGD77 CPS.
+
 **Write to Radio** makes the radio hold the codeplug shown:
 
 1. It reads the radio and lists what will change (and how many bytes in how many 4 KB flash sectors).
@@ -64,7 +72,7 @@ python3 MDUV380_firmware/tools/codeplug.py write backup.otcp --dry-run   # what 
 python3 MDUV380_firmware/tools/codeplug.py write backup.otcp             # write it (asks; saves the radio first)
 ```
 
-Channel, zone, contact and TG list editing come next.
+Zone, contact and TG list editing come next.
 
 ### Keys tab
 

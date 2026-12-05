@@ -3,6 +3,7 @@
 """The Codeplug tab: read the radio's codeplug, open and save backups, browse its channels, zones, contacts and
 TG lists, edit the radio's identity, and write the codeplug back to the radio (only what differs, after an
 automatic backup, verified by reading it back)."""
+import dataclasses
 import os
 import time
 
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFi
 from ..core import codeplug as cps
 from ..core import keys
 from . import theme
+from .channel_editor import ChannelEditor
 
 CH_COLUMNS = ["#", "Name", "Mode", "RX MHz", "TX MHz", "Power", "RX tone", "TX tone", "CC", "TS", "Contact",
               "TG list", "Key", "BW", "TOT", "Flags"]
@@ -152,13 +154,34 @@ class CodeplugTab(QWidget):
         self.ch_filter.textChanged.connect(self._filter_channels)
         frow.addWidget(QLabel("Filter:"))
         frow.addWidget(self.ch_filter, 1)
+        self.new_ch_btn = QPushButton("New")
+        self.new_ch_btn.setToolTip("Add a channel in the first free number, like the selected one")
+        self.new_ch_btn.clicked.connect(self.new_channel)
+        self.dup_ch_btn = QPushButton("Duplicate")
+        self.dup_ch_btn.setToolTip("Copy the selected channel to the first free number")
+        self.dup_ch_btn.clicked.connect(self.duplicate_channel)
+        self.del_ch_btn = QPushButton("Delete")
+        self.del_ch_btn.setToolTip("Delete the selected channel (and take it out of its zones)")
+        self.del_ch_btn.clicked.connect(self.delete_channel)
+        for b in (self.new_ch_btn, self.dup_ch_btn, self.del_ch_btn):
+            frow.addWidget(b)
         cl.addLayout(frow)
         self.ch_table = _table(CH_COLUMNS, sortable=True)
         self.ch_table.horizontalHeaderItem(CH_COLUMNS.index("Key")).setToolTip(
             "The channel's key record: Inherit (the global TX key), Off, or a record 1..64 on the Keys tab")
         self.ch_table.horizontalHeaderItem(CH_COLUMNS.index("Power")).setToolTip(
             "Master: the radio's power setting. Levels as on the MD-UV390 Plus 10 W")
-        cl.addWidget(self.ch_table, 1)
+        self.ch_editor = ChannelEditor()
+        self.ch_editor.applied.connect(self.apply_channel)
+        self.ch_table.itemSelectionChanged.connect(self._channel_selected)
+        ch_split = QSplitter(Qt.Orientation.Horizontal)
+        ch_split.setChildrenCollapsible(False)
+        ch_split.setHandleWidth(10)
+        ch_split.addWidget(self.ch_table)
+        ch_split.addWidget(self.ch_editor)
+        ch_split.setStretchFactor(0, 1)
+        ch_split.setStretchFactor(1, 0)
+        cl.addWidget(ch_split, 1)
         self.views.addTab(chw, "Channels")
 
         # zones
@@ -178,8 +201,8 @@ class CodeplugTab(QWidget):
         self.views.addTab(self._pair(self.tg_table, self.tg_members), "TG Lists")
 
         note = QLabel("A backup holds every byte read, so it restores what this tab does not show yet. Writing "
-                      "never touches the calibration data, the radio's settings, QuickKeys or VFOs. Channel, zone "
-                      "and contact editing come next.")
+                      "never touches the calibration data, the radio's settings, QuickKeys or VFOs. Zone, contact "
+                      "and TG list editing come next.")
         note.setObjectName("Hint")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -223,6 +246,10 @@ class CodeplugTab(QWidget):
         self.save_btn.setEnabled(ready and self.image is not None)
         self.write_btn.setEnabled(ready and self.image is not None)
         self.identity_btn.setEnabled(ready and self.image is not None)
+        has_ch = self.cp is not None and self.selected_channel() is not None
+        self.new_ch_btn.setEnabled(ready and self.image is not None)
+        self.dup_ch_btn.setEnabled(ready and has_ch)
+        self.del_ch_btn.setEnabled(ready and has_ch)
 
     def _fail(self, what, e):
         msg = str(e) or e.__class__.__name__
@@ -328,6 +355,86 @@ class CodeplugTab(QWidget):
         self.win.bus.log("info", "edited %s (not written to the radio yet)" % what)
         self.win.set_status("Edited %s. Write to Radio sends it." % what, "warn")
 
+    # -- channels ----------------------------------------------------------------------------------
+    def selected_channel(self):
+        n = self._selected_number(self.ch_table)
+        return self.cp.channels.get(n) if self.cp and n else None
+
+    def select_channel(self, number):
+        for r in range(self.ch_table.rowCount()):
+            if self.ch_table.item(r, 0).data(Qt.ItemDataRole.DisplayRole) == number:
+                self.ch_table.setRowHidden(r, False)
+                self.ch_table.selectRow(r)
+                self.ch_table.scrollToItem(self.ch_table.item(r, 0))
+                self._channel_selected()
+                return
+
+    def _channel_selected(self):
+        ed = self.ch_editor
+        if ed.ch is not None and self.cp is not None and ed.ch.number in self.cp.channels and ed.is_dirty() \
+                and not ed.errors_list():
+            r = QMessageBox.question(self, "Apply changes?", "Apply your changes to channel %d (%s)?" % (
+                ed.ch.number, ed.ch.name))
+            if r == QMessageBox.StandardButton.Yes:
+                keep = self.selected_channel()
+                ed.apply()
+                if keep:
+                    self.select_channel(keep.number)
+                return
+        ed.load(self.selected_channel(), self.cp)
+        self._update_buttons()
+
+    def apply_channel(self, ch):
+        img = self.image.copy()
+        img.put_channel(ch)
+        self._edited(img, "channel %d (%s)" % (ch.number, ch.name))
+        self.select_channel(ch.number)
+
+    def _free_or_warn(self):
+        n = self.image.free_channel()
+        if n is None:
+            QMessageBox.warning(self, "No free channel", "All %d channels are in use." % cps.cpl.CHANNELS_MAX)
+        return n
+
+    def new_channel(self):
+        n = self._free_or_warn()
+        if n is None:
+            return
+        like = self.selected_channel()
+        rx = like.rx_hz if like else 446_006_250
+        ch = cps.Channel(n, "Channel %d" % n, rx, rx, digital=like.digital if like else False,
+                         color_code=like.color_code if like else 1)
+        self.apply_channel(ch)
+
+    def duplicate_channel(self):
+        src = self.selected_channel()
+        n = self._free_or_warn() if src else None
+        if n is None:
+            return
+        name = (src.name[:cps.cpl.NAME_LEN - 5] + " copy").strip()
+        self.apply_channel(dataclasses.replace(src, number=n, name=name))
+
+    def delete_channel(self):
+        ch = self.selected_channel()
+        if ch is None:
+            return
+        zones = [z for z in self.cp.zones if ch.number in z.channels]
+        text = "Delete channel %d (%s)?" % (ch.number, ch.name)
+        if zones:
+            text += "\n\nIt is also taken out of %s: %s." % ("zone" if len(zones) == 1 else "%d zones" % len(zones),
+                                                         ", ".join(z.name for z in zones))
+        if QMessageBox.question(self, "Delete Channel", text) != QMessageBox.StandardButton.Yes:
+            return
+        img = self.image.copy()
+        img.delete_channel(ch.number)
+        if zones:
+            img.put_zones([dataclasses.replace(z, channels=[c for c in z.channels if c != ch.number])
+                           for z in self.cp.zones], self.cp.channels_per_zone)
+        row = self.ch_table.currentRow()
+        self._edited(img, "channel %d (%s, deleted)" % (ch.number, ch.name))
+        if self.ch_table.rowCount():
+            self.ch_table.selectRow(min(max(row, 0), self.ch_table.rowCount() - 1))
+
     def edit_identity(self):
         if self.cp is None:
             return
@@ -406,9 +513,12 @@ class CodeplugTab(QWidget):
                          cps.contact_text(cp, ch.contact) if dmr else "", cps.tg_list_text(cp, ch.tg_list) if dmr else "",
                          ch.key_text, "" if dmr else ("25" if ch.bw_25k else "12.5"), ch.tot_text,
                          cps.channel_flags(ch)])
+        self.ch_editor.load(None, cp)
+        self.ch_table.blockSignals(True)
         _fill(self.ch_table, rows, right_cols=(0, 3, 4))
         self.ch_table.sortItems(0)
         self._filter_channels()
+        self.ch_table.blockSignals(False)
 
         _fill(self.zone_table, [[z.number, z.name, len(z.channels)] for z in cp.zones], right_cols=(0, 2))
         _fill(self.contact_table, [[c.number, c.name, c.dmr_id, c.call_type_text, cps.ts_override_text(c)]
@@ -435,7 +545,8 @@ class CodeplugTab(QWidget):
 
     def _selected_number(self, table):
         rows = table.selectionModel().selectedRows()
-        return table.item(rows[0].row(), 0).data(Qt.ItemDataRole.DisplayRole) if rows else None
+        item = table.item(rows[0].row(), 0) if rows else None
+        return item.data(Qt.ItemDataRole.DisplayRole) if item else None
 
     def _zone_selected(self):
         n = self._selected_number(self.zone_table)

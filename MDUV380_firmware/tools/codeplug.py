@@ -89,6 +89,52 @@ LIBRE1_FORCE_DMO = 0x04
 LIBRE1_ROAMING = 0x01
 
 CALL_TYPES = {0: "Group", 1: "Private", 2: "All"}
+
+# What the radio offers (trx.c): CTCSS tones in tenths of Hz, DCS codes (octal digits as hex), and the frequency
+# ranges trxGetBandFromFrequency() accepts on this radio (Hz). tests/test_codeplug.py checks them against trx.c.
+CTCSS_TONES = (670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000, 1035, 1072, 1109, 1148, 1188, 1230,
+               1273, 1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679, 1713, 1738, 1773, 1799, 1835, 1862,
+               1899, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541)
+DCS_CODES = (0x023, 0x025, 0x026, 0x031, 0x032, 0x043, 0x047, 0x051, 0x054, 0x065, 0x071, 0x072, 0x073, 0x074,
+             0x114, 0x115, 0x116, 0x125, 0x131, 0x132, 0x134, 0x143, 0x152, 0x155, 0x156, 0x162, 0x165, 0x172, 0x174,
+             0x205, 0x223, 0x226, 0x243, 0x244, 0x245, 0x251, 0x261, 0x263, 0x265, 0x271,
+             0x306, 0x311, 0x315, 0x331, 0x343, 0x345, 0x351, 0x364, 0x365, 0x371,
+             0x411, 0x412, 0x413, 0x423, 0x431, 0x432, 0x445, 0x464, 0x465, 0x466,
+             0x503, 0x506, 0x516, 0x532, 0x546, 0x565,
+             0x606, 0x612, 0x624, 0x627, 0x631, 0x632, 0x654, 0x662, 0x664,
+             0x703, 0x712, 0x723, 0x731, 0x732, 0x734, 0x743, 0x754)
+FREQ_BANDS = ((127_000_000, 178_000_000), (190_000_000, 282_000_000), (380_000_000, 564_000_000))
+TOT_MAX = 33                # x 15 s
+COLOR_CODE_MAX = 15
+
+
+def tone_choices():
+    """Every tone the radio offers, as text: CTCSS, then DCS normal, then DCS inverted."""
+    return (["%d.%d" % (t // 10, t % 10) for t in CTCSS_TONES] + ["D%03XN" % c for c in DCS_CODES] +
+            ["D%03XI" % c for c in DCS_CODES])
+
+
+def tone_error(text):
+    """None when the radio offers this tone (or it is empty: no tone), else why not."""
+    try:
+        v = tone_encode(text)
+    except ValueError as e:
+        return str(e)
+    if v == CSS_NONE:
+        return None
+    if v & (CSS_DCS | CSS_DCS_INVERTED):
+        return None if (v & 0x3FFF) in DCS_CODES else "DCS code %s is not one the radio offers" % text.strip().upper()
+    return None if bcd2int(v) in CTCSS_TONES else "CTCSS tone %s is not one the radio offers" % text.strip()
+
+
+def freq_error(hz):
+    """None when the radio can tune `hz`, else why not."""
+    if hz % 10:
+        return "frequencies are stored in 10 Hz steps"
+    if not any(lo <= hz <= hi for lo, hi in FREQ_BANDS):
+        return "%.5f MHz is outside the radio's bands (%s MHz)" % (hz / 1e6, ", ".join(
+            "%d-%d" % (lo // 1_000_000, hi // 1_000_000) for lo, hi in FREQ_BANDS))
+    return None
 # Channel power: 0 = the radio's master power, n = POWER_LEVELS[n - 1] (uiGlobals.c, MD-UV380 Plus 10 W)
 POWER_NAMES = ("50mW", "250mW", "500mW", "750mW", "1W", "2W", "3W", "5W", "10W", "+W-")
 
@@ -409,6 +455,14 @@ class Image:
         byte = self.read(a, 1, sp)[0]
         byte = (byte | (1 << (i % 8))) if used else (byte & ~(1 << (i % 8)) & 0xFF)
         self.write(a, bytes([byte]), sp)
+
+    def delete_channel(self, number):
+        """Mark channel `number` unused (its bytes stay, as the radio leaves them)."""
+        self.set_channel_in_use(number, False)
+
+    def free_channel(self):
+        """The lowest unused channel number, or None when all 1024 are in use."""
+        return next((n for n in range(1, CHANNELS_MAX + 1) if not self.channel_in_use(n)), None)
 
     def channels_per_zone(self):
         """80 (OpenGD77 format) or 16 (original), detected as codeplugInitChannelsPerZone() does."""

@@ -283,3 +283,93 @@ def test_identity_dialog_checks_values(qapp, win):
     d.line1.setText("cafe")
     assert ok.isEnabled()
     d.deleteLater()
+
+
+# -- channel editing -------------------------------------------------------------------------------
+def pick(t, n):
+    t.select_channel(n)
+    assert t.ch_editor.ch is not None and t.ch_editor.ch.number == n
+    return t.ch_editor
+
+
+def test_edit_a_channel(qapp, win, backups, monkeypatch):
+    t = read(qapp, win)
+    ed = pick(t, 2)
+    assert ed.name.text() == "Rptr W1AW" and ed.fm.isVisibleTo(ed) and not ed.dmr.isVisibleTo(ed)
+    assert not ed.apply_btn.isEnabled()
+    ed.name.setText("Club Rptr")
+    ed.rx.setText("147.36")
+    ed.tx.setText("147.96")
+    ed.tx_tone.setCurrentText("100.0")
+    assert "+0.6 MHz" in ed.offset.text() and ed.apply_btn.isEnabled()
+    ed.apply()
+    ch = t.cp.channels[2]
+    assert (ch.name, ch.rx_hz, ch.tx_hz, ch.tx_tone) == ("Club Rptr", 147_360_000, 147_960_000, "100.0")
+    assert t.modified and t.ch_editor.ch.number == 2 and not t.ch_editor.apply_btn.isEnabled()
+    row = next(r for r in range(t.ch_table.rowCount()) if t.ch_table.item(r, 0).text() == "2")
+    assert t.ch_table.item(row, 1).text() == "Club Rptr"
+    answer(monkeypatch)
+    write(qapp, win)
+    assert win.sim_radio.codeplug.decode().channels[2].name == "Club Rptr"
+    assert win.sim_radio.codeplug.decode().channels[1] == t.cp.channels[1]
+
+
+def test_editor_refuses_bad_values(qapp, win):
+    t = read(qapp, win)
+    ed = pick(t, 1)
+    ed.rx.setText("300")
+    assert not ed.apply_btn.isEnabled() and "outside the radio's bands" in ed.errors.text()
+    ed.rx.setText("446.00625")
+    ed.rx_tone.setCurrentText("88.0")
+    assert not ed.apply_btn.isEnabled() and "not one the radio offers" in ed.errors.text()
+    ed.rx_tone.setCurrentText("D023I")
+    assert ed.apply_btn.isEnabled()
+    ed.name.setText("")
+    assert not ed.apply_btn.isEnabled() and "Name" in ed.errors.text()
+
+
+def test_switch_mode(qapp, win):
+    t = read(qapp, win)
+    ed = pick(t, 1)
+    ed.mode.setCurrentIndex(ed.mode.findData(True))
+    assert ed.dmr.isVisibleTo(ed) and not ed.fm.isVisibleTo(ed)
+    ed.cc.setValue(5)
+    ed.contact.setCurrentIndex(ed.contact.findData(4))
+    ed.key.setCurrentIndex(ed.key.findData(7))
+    ed.apply()
+    ch = t.cp.channels[1]
+    assert ch.digital and ch.color_code == 5 and ch.contact == 4 and ch.key == 7
+
+
+def test_new_duplicate_delete(qapp, win, backups, monkeypatch):
+    t = read(qapp, win)
+    pick(t, 6)
+    t.duplicate_channel()
+    dup = t.cp.channels[8]
+    assert dup.name == "DMR Enc copy" and dup.key == 2 and dup.rx_hz == t.cp.channels[6].rx_hz
+    assert t.ch_editor.ch.number == 8
+    t.new_channel()
+    assert 9 in t.cp.channels and t.ch_editor.ch.number == 9 and t.cp.channels[9].digital
+    answer(monkeypatch)
+    pick(t, 131)
+    t.delete_channel()
+    assert 131 not in t.cp.channels and all(131 not in z.channels for z in t.cp.zones)
+    assert [len(z.channels) for z in t.cp.zones] == [4, 4]
+    write(qapp, win)
+    radio = win.sim_radio.codeplug.decode()
+    assert sorted(radio.channels) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 130] and radio.zones[1].channels[-1] != 131
+
+
+def test_switching_rows_asks_about_unapplied_edits(qapp, win, monkeypatch):
+    t = read(qapp, win)
+    ed = pick(t, 1)
+    ed.name.setText("Changed")
+    asked = answer(monkeypatch, yes=False)
+    t.select_channel(2)
+    assert asked and "channel 1" in asked[0]
+    assert t.cp.channels[1].name == "Simplex 446" and t.ch_editor.ch.number == 2
+    ed = t.ch_editor
+    ed.name.setText("Kept")
+    answer(monkeypatch, yes=True)
+    t.select_channel(3)
+    assert t.cp.channels[2].name == "Kept"

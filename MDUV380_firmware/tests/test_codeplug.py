@@ -262,5 +262,34 @@ expect("outside the spans refused", raises(lambda: cpl._check_safe(0x50000, 16),
 moved = cpl.Image({s: b"\x00" * 10 for s in before.spans})
 expect("images with different spans refused", raises(lambda: cpl.plan_write(before, moved)))
 
+# 8) what the radio offers, from trx.c
+trx = open(os.path.join(ROOT, "application/source/functions/trx.c")).read()
+
+
+def c_array(name):
+    body = re.search(name + r"\[\]\s*=\s*\{(.*?)\};", trx, re.S).group(1)
+    return tuple(int(v, 0) for v in re.findall(r"0x[0-9A-Fa-f]+|\d+", body))
+
+
+expect("CTCSS tones match trx.c", cpl.CTCSS_TONES == c_array("TRX_CTCSSTones"))
+expect("DCS codes match trx.c", cpl.DCS_CODES == c_array("TRX_DCSCodes"))
+hw = trx[trx.index("#else\nconst frequencyHardwareBand_t"):]
+mins = [int(v) * 10 for v in re.findall(r"\.minFreq=(\d+)", hw)[:4]]
+maxs = [int(v) * 10 for v in re.findall(r"\.maxFreq=(\d+)", hw)[:3]]
+expect("bands match trx.c (non-datasheet ranges)", [lo for lo, _ in cpl.FREQ_BANDS] == [m for m in mins if m != 105_000_000]
+       and [hi for _, hi in cpl.FREQ_BANDS] == maxs, "%s %s" % (mins, maxs))
+expect("every offered tone round-trips", all(cpl.tone_decode(cpl.tone_encode(t)) == t and cpl.tone_error(t) is None
+                                            for t in cpl.tone_choices()))
+expect("tones the radio does not offer are refused", cpl.tone_error("88.0") and cpl.tone_error("D024N")
+       and cpl.tone_error("") is None)
+expect("frequency checks", cpl.freq_error(446_006_250) is None and cpl.freq_error(300_000_000)
+       and cpl.freq_error(446_006_255))
+fresh = cpl.Image.new()
+fresh.put_channel(cpl.Channel(1, "a", 446_000_000, 446_000_000))
+fresh.put_channel(cpl.Channel(3, "b", 446_000_000, 446_000_000))
+expect("free channel", fresh.free_channel() == 2)
+fresh.delete_channel(3)
+expect("delete channel", sorted(fresh.decode().channels) == [1])
+
 print("codeplug: %s" % ("all passed" if not fails else "%d FAILED" % fails))
 sys.exit(1 if fails else 0)
